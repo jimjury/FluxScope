@@ -1,0 +1,56 @@
+name: Package local edition
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate source
+        run: |
+          python -m compileall -q app models
+          node --check web/app.js
+      - name: Build compact local archive
+        run: |
+          python - <<'PY'
+          import pathlib,zipfile
+          folders=['app','models','web','config','library','docs','AGENT','tools','browser']
+          with zipfile.ZipFile('FluxScope-local-v1.1.0.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for folder in folders:
+                  for p in pathlib.Path(folder).rglob('*'):
+                      if p.is_file() and '__pycache__' not in p.parts:
+                          z.write(p,'FluxScope/'+p.as_posix())
+              for name in ['README.md','main.py','START.cmd','requirements.txt','AGENTS.md']:
+                  z.write(name,'FluxScope/'+name)
+          PY
+      - name: Publish download
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const tag = 'v1.1.0';
+            let release;
+            try {
+              release = (await github.rest.repos.getReleaseByTag({...context.repo, tag})).data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              release = (await github.rest.repos.createRelease({
+                ...context.repo, tag_name: tag, target_commitish: context.sha,
+                name: 'FluxScope 1.1.0',
+                body: '精简本地版：应用源码与空资源登记，可导入自己的模型和数据。Python环境需自行准备。不包含实验权重、scaler或测试数据。在线版在浏览器直接运行兼容GRU。'
+              })).data;
+            }
+            const name = 'FluxScope-local-v1.1.0.zip';
+            const assets = (await github.rest.repos.listReleaseAssets({...context.repo, release_id: release.id})).data;
+            if (!assets.some(a => a.name === name)) {
+              await github.rest.repos.uploadReleaseAsset({
+                ...context.repo, release_id: release.id, name,
+                data: fs.readFileSync(name),
+                headers: {'content-type': 'application/zip'}
+              });
+            }
