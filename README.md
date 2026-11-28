@@ -21,15 +21,13 @@ Windows也可双击START.cmd。浏览器打开终端显示的本机地址，界�
 
 本地版支持兼容PyTorch结构、TorchScript、ONNX及Python适配器，更多数据格式、CPU/CUDA与进程统计。可导入自己的数据和权重，不需要原SOC工程目录。
 
-## 精简预装资源
+## 精简发布范围
 
-仓库只含源码与真实示例，不上传运行日志、历史归档、个人环境设置或133MB完整资源包。
+当前公开仓库只含应用源码与空资源登记，不预装实验权重、scaler或测试数据。运行日志、历史归档、个人环境设置和133MB本机完整资源包均不上传。
 
-- 5份FP32 GRU权重：Panasonic源域、跨温度Bottleneck-level/GRU-level，以及LG两种对齐路线。
-- 4条真实测试序列的前2000点节选，保留原始观测和标签；不是完整测试成绩，不是合成曲线。
-- 模型定义、对应固定scaler、格式与适配器说明。
+打开网页后，在“资源与扩展”导入自己的CSV/JSON及.flux.json模型。网页使用浏览器本地计算，文件不发送到GitHub服务器。Conda、PyTorch及其他模型格式请使用本地版。
 
-权重由现有checkpoint按FP32字节导出，没有重新训练。JavaScript与PyTorch运算顺序有正常浮点微差；浏览器耗时不是Python/CUDA耗时。
+导出工具按FP32字节保存兼容checkpoint，不重新训练。JavaScript与PyTorch运算顺序有正常浮点微差；浏览器耗时不是Python/CUDA耗时。实验资产如需公开，将另行确认发布范围。
 
 ## 数据与自己的模型
 
@@ -43,12 +41,12 @@ Windows也可双击START.cmd。浏览器打开终端显示的本机地址，界�
 
 ## 目录
 
-app/models/web为本地应用；browser/site为在线版；config/library为精简资源；tools为导出工具；docs/AGENT为说明；.github/workflows为部署与Release打包。
+app/models/web为本地应用；browser/site为在线版；config为空资源登记；tools为导出工具；docs/AGENT为说明；.github/workflows为部署与Release打包。library由用户自行导入后产生。
 
 本地记录写runs，在线记录写访问者IndexedDB。删除保留回收记录。SOC仪表限0–100%，曲线与误差保留原始预测。
 
 ## 来源与边界
 
-示例来自已有Panasonic18650PF、LG HG2实验。原始数据：[Panasonic](https://data.mendeley.com/datasets/wykht8y7tg/1)、[LG](https://data.mendeley.com/datasets/b5mj79w5w9/2)。历史参数/轮数可能使用对应驾驶标签选择，回放不等于未知工况独立验证；数据使用遵循来源条款。
+软件源于已有Panasonic18650PF、LG HG2实验；本公开版不含这些实验数据。相关原始公开数据：[Panasonic](https://data.mendeley.com/datasets/wykht8y7tg/1)、[LG](https://data.mendeley.com/datasets/b5mj79w5w9/2)。演示回放不等于未知工况独立验证；数据使用遵循来源条款。
 
 [GitHub Pages限制](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)。
