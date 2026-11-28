@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+runs/
+Archive/
+reports/
+ad_hoc/
+packages/
+publish/
+config/settings.json
+.env
+.env.*
+*.log
