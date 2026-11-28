@@ -178,5 +178,11 @@
    document.getElementById('probeBtn').hidden=true;
    document.getElementById('envSelect').parentElement.firstChild.textContent='运行位置';
    document.getElementById('inputKind').title='随附序列为原始数据；已归一化模式用于用户导入数据';
+   initialize().then(c=>{
+     if(!c.weights.length){
+       document.getElementById('chartEmpty').querySelector('b').textContent='导入数据和GRU模型后开始';
+       card.textContent='此公开版不预装实验资产。请导入自己的CSV/JSON和.flux.json模型；文件只在当前浏览器处理。';
+     }
+   });
  });
 })();
