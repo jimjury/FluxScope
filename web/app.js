@@ -43,27 +43,9 @@ function displayNum(v,digits=6){
   if(v!==0&&(Math.abs(v)<10**(-digits)||Math.abs(v)>=1e9))return Number(v.toPrecision(6)).toString();
   return num(v,digits);
 }
-function dataAxis(){
-  const meta=S.runAxis??{time:$('timeColumn').value,column:$('axisColumn').value};
-  const options=[{id:'sample',name:'样本序号',value:p=>p.row+1}];
-  if(meta.time)options.push({id:'time',name:'时间 (s)',value:p=>p.time});
-  options.push({id:'elapsed',name:'回放时间 (s)',value:p=>p.time});
-  if(meta.column)options.push({id:'column',name:meta.column,value:p=>p.axis_x});
-  const mode=$('chartAxis').value||'auto';
-  return options.find(o=>o.id===(mode==='auto'?(meta.column?'column':meta.time?'time':'sample'):mode))||options[0];
-}
-function axisReadout(p){
-  const axis=dataAxis(),v=axis.value(p);
-  return axis.id==='time'?'t = '+displayNum(v)+' s':axis.id==='elapsed'?'回放时间 = '+displayNum(v)+' s':axis.name+' = '+displayNum(v);
-}
-function renderAxisOptions(){
-  const el=$('chartAxis'), selection=el.value,
-    meta=S.runAxis??{time:$('timeColumn').value,column:$('axisColumn').value};
-  options(el,[{id:'auto',name:'自动横轴'},{id:'sample',name:'样本序号'},
-    ...(meta.time?[{id:'time',name:'时间 (s)'}]:[]),
-    {id:'elapsed',name:'回放时间 (s)'},...(meta.column?[{id:'column',name:meta.column}]:[])],selection);
-  $('chartTime').textContent=dataAxis().name;
-}
+const INDEX_AXIS=Object.freeze({id:'sample',name:'Index Number',value:p=>p.row+1});
+const dataAxis=()=>INDEX_AXIS;
+const axisReadout=p=>'Index #'+displayNum(INDEX_AXIS.value(p));
 function renderDisplayOptions(o,known){
   $('displayControl').classList.toggle('hidden',!known);
   const specUnit=(o.unit||'').trim().normalize('NFKC');
@@ -181,7 +163,7 @@ function syncSelection(origin='group', preferred){
     clearTimeout(S.timer);S.points=[];S.summary=null;S.run=null;S.runtime={};S.cursorRow=null;S.cursorPinned=false;
     $('resultActions').classList.add('hidden');$('chartEmpty').classList.remove('hidden');
     $('chartEmpty').querySelector('b').textContent='等待数据流入';
-    S.runModel=m;S.runOutputs=null;S.runAxis=null;S.runTargets=null;S.seenTruth=null;resetReadout();setStatus('ready');
+    S.runModel=m;S.runOutputs=null;S.runTargets=null;S.seenTruth=null;resetReadout();setStatus('ready');
     $('flowOutput').textContent='等待第一条观测';
   }
   S.selectionKey=key;
@@ -256,9 +238,6 @@ function buildMappings() {
   }
   const time=columnMatch(d?.time,cols)||columnMatch('time_s',cols)||columnMatch('Step_Runtime_sec',cols);
   options($('timeColumn'),cols,time||columnMatch('time',cols),'按采样间隔回放');
-  const prev=$('axisColumn').dataset.source===d?.id?$('axisColumn').value:'';
-  $('axisColumn').dataset.source=d?.id||'';
-  options($('axisColumn'),cols.filter(c=>d?.numeric?.[c]?.numeric_rows!==0),prev,'不指定（按时间或样本序号）');
   const paths=[...new Set([...S.catalog.datasets.map(x=>x.scaler),...S.catalog.weights.map(x=>x.scaler)].filter(Boolean))];
   options($('scalerSelect'),paths.map(x=>({id:x,name:x.split('/').pop()})),d?.scaler||w?.scaler||'','不使用归一化转换');
   $('scalerSelect').disabled=$('inputKind').value==='normalized'||S.active;
@@ -289,7 +268,7 @@ function handleMappingState(){
   if(!S.active&&!S.points.length&&!S.run){
     buildFeatureCharts(namedInputs());
     renderTargets(schema(m));
-    describeSignals($('inputKind').value);renderAxisOptions();
+    describeSignals($('inputKind').value);
   }
 }
 function updateScoreNote(){
@@ -408,7 +387,7 @@ function requestBody() {
   if(!Number.isInteger(warmup)||warmup<0)throw new Error('不评分点数必须为非负整数。');
   return {python:python(),model_id:m.id,weight_id:w.id,dataset_id:d.id,mapping,targets,
     input_kind:$('inputKind').value,scaler_path:$('inputKind').value==='normalized'?'':$('scalerSelect').value,
-    time_column:$('timeColumn').value,axis_column:$('axisColumn').value,warmup,max_points:$('maxPoints').value?Number($('maxPoints').value):null,
+    time_column:$('timeColumn').value,warmup,max_points:$('maxPoints').value?Number($('maxPoints').value):null,
     sample_interval:Number($('sampleInterval').value),threads:Number($('threads').value),device:$('deviceSelect').value,
     speed:speed(),format:d.format||{},trusted_model:$('trustedModel')?.checked||false};
 }
@@ -428,18 +407,22 @@ function truthCaption(o){
 }
 function hasTruth(o){return !!truthBinding(o)||!!S.seenTruth?.has(o.id);}
 // Series identities are stable across focus, pagination and PNG; truth is always dashed.
-function predictionTone(o){
+function seriesTone(o,kind){
   const index=Math.max(0,activeSpecs().findIndex(x=>x.id===o.id));
-  return '--forecast-'+(index%8+1);
+  return '--'+kind+'-'+(index%8+1);
 }
-function setPredictionLegend(el,o,known=true){
-  el.style.setProperty('--curve', 'var('+predictionTone(o)+')');
-  el.textContent=known?'预测 · '+o.label:'预测值';
+function setSeriesLegend(el,o,kind,known=true){
+  const role=kind==='forecast'?'预测':'真值', label=known?role+' · '+o.label:(kind==='forecast'?'预测值':'真实值');
+  el.style.setProperty('--curve', 'var('+seriesTone(o,kind)+')');
+  el.title=label;
+  const text=el.querySelector('span')||el.appendChild(document.createElement('span'));
+  text.textContent=label;
+  el.dataset.short=kind==='forecast'?'预测':'真值';
 }
 function seriesColors(css,o){
   return {
-    forecast:css.getPropertyValue(predictionTone(o)).trim(),
-    truth:css.getPropertyValue('--truth-curve').trim()
+    forecast:css.getPropertyValue(seriesTone(o,'forecast')).trim(),
+    truth:css.getPropertyValue(seriesTone(o,'actual')).trim()
   };
 }
 function renderTargets(specs, known=!!(S.runOutputs||selectedModel())){
@@ -449,7 +432,8 @@ function renderTargets(specs, known=!!(S.runOutputs||selectedModel())){
   $('targetTotal').textContent=specs.length+' 个模型输出 · 切换仅影响显示';
   options($('targetFocus'),specs.map(o=>({id:o.id,name:targetDisplayName(o)})),S.targetFocus);
   const main=focusSpec();
-  setPredictionLegend($('mainPredLegend'),main,known);
+  setSeriesLegend($('mainPredLegend'),main,'forecast',known);
+  setSeriesLegend($('mainTruthLegend'),main,'actual',known);
   $('chartHeading').textContent=targetTitle(main,known);
   $('readoutTitle').textContent=known?'当前预测 · '+main.label:'当前预测';
   $('lcdUnit').textContent=unit();renderDisplayOptions(main,known);
@@ -472,7 +456,8 @@ function renderTargets(specs, known=!!(S.runOutputs||selectedModel())){
       '<span class="target-source" id="targetSource'+i+'"></span></div>'+
       '<canvas id="targetCanvas'+i+'" tabindex="0" data-target-index="'+i+'" aria-label="'+esc(o.label)+' 的预测轨迹"></canvas>'+
       '<p class="target-metrics" id="targetMetrics'+i+'"></p>';
-    setPredictionLegend(card.querySelector('.legend.pred'),o);
+    setSeriesLegend(card.querySelector('.legend.pred'),o,'forecast');
+    setSeriesLegend(card.querySelector('.legend.truth'),o,'actual');
     card.querySelector('.target-save').onclick=()=>savePlot('targetCanvas'+i,o);
     card.querySelector('.target-activate').onclick=()=>{switchTarget(o.id);$('targetFocus').focus({preventScroll:true});$('targetNavigation').scrollIntoView({block:'nearest'});};
     $('extraTargets').append(card);
@@ -506,7 +491,7 @@ function savePlot(id,o,signal=null){
     if(hasTruth(o)){
       const split=Math.min(w-100,Math.max(140,w*.57));
       sample(12,split-5,colors.forecast,[],'预测 · '+o.label);
-      sample(split,w-12,colors.truth,[5,4],'真实值');
+      sample(split,w-12,colors.truth,[5,4],'真值 · '+o.label);
     }else sample(12,w-12,colors.forecast,[],'预测 · '+o.label+'（无真值）');
   }else ctx.fillText(S.signalValueNote||'',12,39,w-24);
   if(p)ctx.fillText(o?pointDetails(p,o):axisReadout(p)+' · 数值 '+displayNum(p.features?.[signal.feature.i]),12,58,w-24);
@@ -580,7 +565,7 @@ async function start() {
   const body=requestBody();
   if((selectedWeight().imported||selectedModel().imported)&&!body.trusted_model)throw new Error('请在模型说明中确认你信任此导入模型。');
   resetChartView();S.cursorRow=null;S.cursorPinned=false;S.points=[];S.offset=0;S.summary=null;S.runtime={};S.total=body.max_points?Math.min(body.max_points,selectedData().rows):selectedData().rows;
-  S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.runModel=structuredClone(selectedModel());S.runOutputs=schema(S.runModel);S.requestWarmup=body.warmup;S.runAxis={time:body.time_column,column:body.axis_column};renderAxisOptions();S.runTargets=body.targets;S.seenTruth=new Set();S.started=Date.now();
+  S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.runModel=structuredClone(selectedModel());S.runOutputs=schema(S.runModel);S.requestWarmup=body.warmup;S.runTargets=body.targets;S.seenTruth=new Set();S.started=Date.now();
   $('resultActions').classList.add('hidden');$('chartEmpty').classList.remove('hidden');$('chartEmpty').querySelector('b').textContent='正在载入推理环境';
   describeSignals(body.input_kind);buildFeatureCharts(namedInputs());renderTargets(S.runOutputs);resetReadout();lockControls(true);setStatus('loading');showTab('studio');
   try{
@@ -691,14 +676,13 @@ async function loadRun(id){
     syncSelection('collection',w.collection);
     syncSelection('model',w.model_id);
     syncSelection('weight',w.id);
-    $('warmup').value=req.warmup??0;$('timeColumn').value=req.time_column||'';$('axisColumn').value=req.axis_column||'';
+    $('warmup').value=req.warmup??0;$('timeColumn').value=req.time_column||'';
     $('scalerSelect').value=req.scaler_path||'';
     for(const el of $('featureMapping').querySelectorAll('select'))el.value=req.mapping?.[el.dataset.feature]||el.dataset.feature;
     const specs=schema(req.model);
     bindOutputOptions(req.targets||Object.fromEntries(specs.map((spec,i)=>[spec.id,{column:i===0?req.target_column||'':'',factor:req.target_factor??1}])),false);
     handleMappingState();$('maxPoints').value=req.max_points||'';
   }
-  S.runAxis={time:req.time_column,column:req.axis_column};renderAxisOptions();
   S.runTargets=req.targets??(req.target_column?{[schema(req.model)[0].id]:{column:req.target_column}}:{});S.seenTruth=new Set();
   S.run=id;S.offset=0;S.points=[];S.summary=info.summary;S.runtime=info.runtime;S.runModel=info.request.model;S.runOutputs=info.runtime?.outputs?.length?info.runtime.outputs:schema(S.runModel);S.requestWarmup=info.request.warmup;
   S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.total=info.runtime.total;S.started=Date.now();
@@ -773,7 +757,7 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
   const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
   const first=points[0],end=points[points.length-1];
   const key=JSON.stringify([w,h,ratio,small,signalCompare,axisTitle,axis.id,axis.name,
-    document.documentElement.dataset.theme,S.requestWarmup,config.noWarmup,config.axes,config.key,series.map(s=>[s.color,!!s.dash])]);
+    document.documentElement.dataset.theme,S.requestWarmup,config.noWarmup,config.axes,config.noXCaption,config.key,series.map(s=>[s.color,!!s.dash])]);
   const cache=canvas._base;
   if(!first){canvas._chart=null;canvas._base=null;return;}
   if(config.key&&cache?.key===key&&cache.first===first&&cache.end===end&&cache.length===points.length){
@@ -782,7 +766,7 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
   }
   const css=getComputedStyle(document.documentElement),line=css.getPropertyValue('--line').trim(),muted=css.getPropertyValue('--muted').trim();
   const compactAxes=small&&(signalCompare||config.axes);
-  const pad=compactAxes?{l:51,r:12,t:13,b:24}:small?{l:3,r:3,t:8,b:15}:{l:62,r:24,t:28,b:42},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
+  const pad=compactAxes?{l:51,r:12,t:13,b:24}:small?{l:3,r:3,t:8,b:15}:{l:62,r:24,t:28,b:config.noXCaption?28:42},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
   if(pw<=0||ph<=0)return;
   let low=Infinity,high=-Infinity;
   for(const p of points)for(const s of series){const v=s.value(p);if(v!=null&&Number.isFinite(v)){low=Math.min(low,v);high=Math.max(high,v);}}
@@ -814,7 +798,7 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
       ctx.textAlign='left';ctx.fillStyle=css.getPropertyValue('--text').trim();
       if(axisTitle)ctx.fillText(axisTitle,pad.l,14,Math.max(20,pw));
       ctx.fillStyle=muted;
-      ctx.textAlign='center';ctx.fillText(axis.name,pad.l+pw/2,h-5,pw);
+      if(!config.noXCaption){ctx.textAlign='center';ctx.fillText(axis.name,pad.l+pw/2,h-5,pw);}
     }
     const ticks=compactAxes?1:pw<420?3:4,step=Math.abs(t1/ticks-t0/ticks);
     const labels=new Set();
@@ -823,7 +807,7 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
       const label=tick(value,step);
       if(labels.has(label))continue;
       labels.add(label);ctx.textAlign=t0===t1?'center':i===0?'left':i===ticks?'right':'center';
-      ctx.fillText(label,xx(value),compactAxes?h-6:h-21,Math.max(25,pw/(ticks+1)));
+      ctx.fillText(label,xx(value),compactAxes||config.noXCaption?h-9:h-21,Math.max(25,pw/(ticks+1)));
     }
   }
   if(!small&&!config.noWarmup){
@@ -1053,14 +1037,14 @@ function bindDetailInspector(){
 function draw(){
   const css=getComputedStyle(document.documentElement),accent=css.getPropertyValue('--accent').trim(),orange=css.getPropertyValue('--orange').trim(),pts=visiblePoints();
   const axis=dataAxis();
-  $('inputSignalNote').textContent=(S.signalValueNote?S.signalValueNote+' · ':'')+'横轴：'+axis.name;
+  $('inputSignalNote').textContent=S.signalValueNote||'';
   const trace=(o,canvas)=>{
     const {unit:u,factor}=presentation(o),colors=seriesColors(css,o);
     const scaled=v=>Number.isFinite(v)?v*factor:null;
     drawCanvas(canvas,pts,[
       {value:p=>scaled(resultFor(p,o).prediction),color:colors.forecast},
       ...(hasTruth(o)?[{value:p=>scaled(resultFor(p,o).truth),color:colors.truth,dash:true}]:[])
-    ],false,o.label+(u?' ('+u+')':''),false,axis,{key:[o.id,factor]});
+    ],false,o.label+(u?' ('+u+')':''),false,axis,{key:[o.id,factor],noXCaption:canvas.id==='mainChart'});
   };
   const main=focusSpec(), inspection=pointAtRow(pts,S.cursorRow);
   trace(main,$('mainChart'));
@@ -1076,6 +1060,8 @@ function draw(){
   $('mainChart').classList.toggle('select-zoom',view.selecting);
   $('saveChart').disabled=!pts.length;
   $('refreshChart').disabled=!pts.length;
+  const dock=$('targetInspect').parentElement;
+  dock.classList.toggle('hidden',!pts.length&&!$('targetTruthSource').textContent);
   updateZoomControls('chartZoom',view,pts);
   const v=S.signalDetail;
   if(v&&$('signalDialog').open){
@@ -1094,7 +1080,7 @@ function bind(){
   bindSignalBrowser();bindDetailInspector();
   const feedback=$('toast');document.querySelector('.breadcrumb').after(feedback);
   feedback.setAttribute('aria-live','polite');feedback.setAttribute('aria-atomic','true');
-  renderAxisOptions();
+
   $('modelSelect').parentElement.before($('collectionSelect').parentElement);
   document.querySelectorAll('.section-label>span:first-child').forEach(el=>{el.textContent=el.textContent.replace('01 /','01 ·').replace('02 /','02 ·');});
   const advanced=document.createElement('dialog');advanced.id='advancedDialog';
@@ -1127,8 +1113,6 @@ function bind(){
   $('inputKind').onchange=()=>renderDatasets();
   $('dataSelect').onchange=()=>dataChanged();
   $('warmup').oninput=updateScoreNote;
-  $('axisColumn').onchange=()=>{if(!S.run){renderAxisOptions();scheduleDraw();}};
-  $('chartAxis').onchange=()=>{renderAxisOptions();scheduleDraw();};
   $('targetDisplay').onchange=()=>{
     S.displayModes?.set(focusSpec().id,$('targetDisplay').value);
     renderTargets(activeSpecs());
@@ -1146,7 +1130,13 @@ function bind(){
   $('stopBtn').onclick=guard(async()=>{await control({stop:true,paused:false});setStatus('stopping');log('已请求停止，保存已完成的部分结果。');});
   $('speedRange').oninput=guard(async()=>{$('speedLabel').textContent=speed()==='max'?'最大':speed()+'×';await control({speed:speed()});});
   $('themeToggle').onclick=()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';scheduleDraw();};
-  $('chartWindow').onchange=resetChartView;
+  const more=$('plotMore'),group=$('plotExtras');
+  const closeMore=()=>more.setAttribute('aria-expanded','false');
+  more.onclick=()=>more.setAttribute('aria-expanded',String(more.getAttribute('aria-expanded')!=='true'));
+  group.addEventListener('click',e=>{if(e.target.closest('button')&&more.getAttribute('aria-expanded')==='true'){closeMore();if(more.offsetWidth)more.focus();}});
+  document.addEventListener('click',e=>{if(!e.target.closest('.primary-chart-tools'))closeMore();});
+  more.closest('.primary-chart-tools').addEventListener('keydown',e=>{if(e.key==='Escape'&&more.getAttribute('aria-expanded')==='true'){closeMore();more.focus();}});
+  $('chartWindow').onchange=()=>{resetChartView();if(more.getAttribute('aria-expanded')==='true'){closeMore();if(more.offsetWidth)more.focus();}};
   window.addEventListener('resize',scheduleDraw);
   $('saveChart').onclick=()=>savePlot('mainChart',focusSpec());
   $('refreshChart').onclick=()=>{
@@ -1170,7 +1160,7 @@ function bind(){
       if(!confirm('删除这次运行记录？可从Archive/deleted_runs恢复。'))return;
       await api('/api/delete-run',{id});
       if(S.run===id){
-        resetChartView();clearTimeout(S.timer);S.run=null;S.points=[];S.summary=null;S.runOutputs=null;S.runModel=null;S.runAxis=null;S.runTargets=null;S.seenTruth=null;S.cursorRow=null;S.cursorPinned=false;
+        resetChartView();clearTimeout(S.timer);S.run=null;S.points=[];S.summary=null;S.runOutputs=null;S.runModel=null;S.runTargets=null;S.seenTruth=null;S.cursorRow=null;S.cursorPinned=false;
         $('resultActions').classList.add('hidden');
         resetReadout();handleMappingState();setStatus('ready');$('chartEmpty').classList.remove('hidden');
         $('chartEmpty').querySelector('b').textContent='等待数据流入';scheduleDraw();

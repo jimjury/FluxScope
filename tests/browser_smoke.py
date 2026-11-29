@@ -98,7 +98,7 @@ def many_signals(browser, port, width, errors):
     expect(page.locator('#featureCharts canvas')).to_have_count(4)
     expect(page.locator(f'#featureValue{width-1}')).to_have_text(str(width+1390))
     page.locator('#chartWindow').select_option('120')
-    page.wait_for_function(f"document.getElementById('featureCanvas{width-1}')._chart.t0 === 20")
+    page.wait_for_function(f"document.getElementById('featureCanvas{width-1}')._chart.t0 === 21")
     page.locator(f'#featureCanvas{width-1}').evaluate("el => el.scrollIntoView({block:'center'})")
     page.locator(f'#featureCanvas{width-1}').hover()
     expect(page.locator('#signalCursor')).to_contain_text('游标读数')
@@ -180,20 +180,22 @@ def axis_and_display(browser, port, errors):
     upload(page,'#importWeightFile','scales.flux.json',json.dumps(fixture(['load'],spec,[.75,.5,-.003])),'application/json')
     page.locator('#importModelBtn').click()
     expect(page.locator('#importModelResult')).to_contain_text('已登记')
-    upload(page,'#importDataFile','axes.csv','load,cycle_km,SOC,Health,Temp\n1,10.25,0,0,-.009\n2,12.5,.5,50,-.002\n3,14.75,1,100,-.008\n','text/csv')
+    upload(page,'#importDataFile','axes.csv','time,load,cycle_km,SOC,Health,Temp\n0,1,10.25,0,0,-.009\n3,2,12.5,.5,50,-.002\n12,3,14.75,1,100,-.008\n','text/csv')
     page.locator('#importDataBtn').click()
     expect(page.locator('#importDataResult')).to_contain_text('已登记 3 行')
     page.locator('[data-tab=studio]').click()
-    expect(page.locator('#chartTime')).to_have_text('样本序号')
-    page.locator('#openAdvanced').click()
-    page.locator('#axisColumn').select_option('cycle_km')
-    page.locator('#closeAdvanced').click()
-    expect(page.locator('#chartTime')).to_have_text('cycle_km')
+    expect(page.locator('#chartTime')).to_have_text('Index Number')
+    expect(page.locator('#chartAxis, #axisColumn')).to_have_count(0)
+    expect(page.locator('#inputSignalNote')).not_to_contain_text('横轴')
+    page.locator('#plotMore').click()
+    expect(page.locator('#chartWindow')).to_be_visible()
+    page.locator('#chartWindow').select_option('all')
+    expect(page.locator('#plotMore')).to_have_attribute('aria-expanded','false')
     page.locator('#trustedModel').check()
     page.locator('#speedRange').fill('6')
     page.locator('#startBtn').click()
     expect(page.locator('#transportTitle')).to_have_text('推理完成')
-    page.wait_for_function("document.getElementById('mainChart')._chart?.t0 === 10.25")
+    page.wait_for_function("document.getElementById('mainChart')._chart?.t0 === 1")
     page.wait_for_function("document.getElementById('mainChart')._chart?.high === 1")
     expect(page.locator('#lcdValue')).to_have_text('0.75')
     page.locator('#targetDisplay').select_option('ratioPercent')
@@ -201,9 +203,7 @@ def axis_and_display(browser, port, errors):
     expect(page.locator('#lcdUnit')).to_have_text('%')
     page.wait_for_function("document.getElementById('mainChart')._chart?.high === 100")
     page.locator('#mainChart').press('ArrowLeft')
-    expect(page.locator('#targetInspect')).to_contain_text('cycle_km = 12.5 · 预测 75 % · 真值 50 %')
-    page.locator('#chartAxis').select_option('sample')
-    expect(page.locator('#targetInspect')).to_contain_text('样本序号 = 2')
+    expect(page.locator('#targetInspect')).to_contain_text('Index #2 · 预测 75 % · 真值 50 %')
     page.wait_for_function("document.getElementById('mainChart')._chart?.t1 === 3")
     page.locator('#targetFocus').select_option('Health')
     expect(page.locator('#lcdValue')).to_have_text('50')
@@ -224,18 +224,17 @@ def axis_and_display(browser, port, errors):
     with page.expect_download() as download:
         page.locator('#downloadCsv').click()
     rows=list(csv.DictReader(io.StringIO(download.value.path().read_text(encoding='utf-8-sig'))))
-    assert [float(x['axis_x']) for x in rows]==[10.25,12.5,14.75]
-    assert [float(x['time']) for x in rows]==[0,1,2]
+    assert 'axis_x' not in rows[0]
+    assert [float(x['time']) for x in rows]==[0,3,12]
     assert float(rows[-1]['output.SOC.prediction'])==.75
     assert float(rows[-1]['output.Health.prediction'])==50
     page.locator('#closeResults').click()
     page.locator('[data-tab=history]').click()
     page.locator('[data-load-run]').first.click()
     expect(page.locator('#pointCounter')).to_have_text('3')
-    page.locator('#chartAxis').select_option('auto')
-    expect(page.locator('#chartTime')).to_have_text('cycle_km')
-    page.wait_for_function("document.getElementById('featureCanvas0')._chart?.t1 === 14.75")
-    page.wait_for_function("document.getElementById('mainChart')._chart?.t1 === 14.75")
+    expect(page.locator('#chartTime')).to_have_text('Index Number')
+    page.wait_for_function("document.getElementById('featureCanvas0')._chart?.t1 === 3")
+    page.wait_for_function("document.getElementById('mainChart')._chart?.t1 === 3")
     page.wait_for_function('document.documentElement.scrollWidth <= innerWidth+1')
     page.close()
 
@@ -246,13 +245,15 @@ def chart_detail(browser, port, errors):
     page.goto(f'http://127.0.0.1:{port}/')
     expect(page.locator('#chartZoomIn')).to_be_disabled()
     expect(page.locator('#refreshChart')).to_be_disabled()
-    buttons=page.locator('.primary-chart-tools button')
+    buttons=page.locator('.primary-chart-tools button:not(#plotMore)')
     expect(buttons).to_have_count(6)
     assert buttons.evaluate_all("nodes=>nodes.every(n=>n.querySelector('svg')&&n.getAttribute('aria-label')&&n.getAttribute('title'))")
     for w in (1440,800,390):
         page.set_viewport_size({'width':w,'height':900})
         assert page.evaluate("Math.abs(document.querySelector('#chartHeading').getBoundingClientRect().top+document.querySelector('#chartHeading').offsetHeight/2-document.querySelector('#chartZoomIn').getBoundingClientRect().top-document.querySelector('#chartZoomIn').offsetHeight/2)<2")
     page.set_viewport_size({'width':1440,'height':900})
+    assert page.locator('.chart-card .card-head #mainPredLegend').count()==1
+    assert page.locator('#refreshChart svg path').nth(1).get_attribute('d').endswith('-.8 7')
     page.locator('[data-tab=assets]').click()
     fs=[f'raw_{i}' for i in range(1,6)]
     upload(page,'#importWeightFile','zoom.flux.json',json.dumps(fixture(fs,[dict(id='SOC',unit='%'),dict(id='SOH',unit='%')],[75,90])),'application/json')
@@ -288,11 +289,14 @@ def chart_detail(browser, port, errors):
     assert raw5.evaluate("el=>el._chart.low===el._chart.points[0].features[4] && el._chart.high===el._chart.points.at(-1).features[4]")
     assert raw5.evaluate("el=>el._chart.t0===document.getElementById('mainChart')._chart.t0 && el._chart.pad.l>20")
     expect(page.locator('#mainPredLegend')).to_have_text('预测 · SOC')
+    expect(page.locator('#mainTruthLegend')).to_have_text('真值 · SOC')
     expect(page.locator('#extraTargets .legend.pred').first).to_have_text('预测 · SOH')
     assert page.evaluate("""()=>{
       const a=document.querySelector('#mainPredLegend'),b=document.querySelector('#extraTargets .legend.pred');
       const key=e=>getComputedStyle(e,'::before').backgroundColor;
-      return key(a)!==key(b)&&getComputedStyle(document.querySelector('#mainTruthLegend'),'::before').borderTopStyle==='dashed';
+      const t=document.querySelector('#mainTruthLegend'),u=document.querySelector('#extraTargets .legend.truth');
+      const truth=e=>getComputedStyle(e,'::before').borderTopColor;
+      return key(a)!==key(b)&&truth(t)!==truth(u)&&key(a)!==truth(t)&&getComputedStyle(t,'::before').borderTopStyle==='dashed';
     }""")
     main.press('ArrowLeft')
     expect(page.locator('#targetInspect')).to_contain_text('预测 75 % · 真值 70 % · 误差 +5 百分点')
@@ -412,9 +416,9 @@ def main():
         expect(page.locator('#targetTruthLegend0')).to_be_visible()
         page.locator('#targetCanvas0').evaluate("el => el.scrollIntoView({block:'center'})")
         page.locator('#targetCanvas0').press('ArrowLeft')
-        expect(page.locator('#targetMetrics0')).to_contain_text('t = 1 s')
+        expect(page.locator('#targetMetrics0')).to_contain_text('Index #2')
         expect(page.locator('#targetMetrics0')).to_contain_text('预测 24 °C · 真值 22 °C')
-        expect(page.locator('#targetInspect')).to_contain_text('t = 1 s · 预测 6 kWh')
+        expect(page.locator('#targetInspect')).to_contain_text('Index #2 · 预测 6 kWh')
         page.locator('#targetCanvas0').press('Escape')
         expect(page.locator('#targetInspect')).to_be_hidden()
         page.wait_for_function("document.getElementById('mainChart')._chart?.points.length === 3")

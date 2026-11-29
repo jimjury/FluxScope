@@ -292,3 +292,44 @@ canvas.select-zoom{cursor:crosshair;touch-action:none}
 #chartZoomNote:empty{display:none}
 .compact-studio .feature-chart canvas{min-height:81px}
 @media(max-width:420px){.compact-studio .chart-tools.primary-chart-tools{gap:3px}.chart-card .plot-icon,.compact-studio .chart-tools #saveChart.plot-icon{width:25px;height:28px;min-height:28px}}
+
+/* One chart header: name, series key and compact tools. No axis selector. */
+:root{--actual-1:#996124;--actual-2:#934c34;--actual-3:#47525a;--actual-4:#386447;--actual-5:#774565;--actual-6:#395e78;--actual-7:#8b503f;--actual-8:#454d65}
+[data-theme=dark]{--actual-1:#ffd197;--actual-2:#ffbea8;--actual-3:#e0e8ed;--actual-4:#b8deb3;--actual-5:#f4c1db;--actual-6:#b4dbf4;--actual-7:#ffc3ad;--actual-8:#d0d5f3}
+.chart-card{container-type:inline-size}
+.chart-card>.card-head{justify-content:flex-start;position:relative;gap:8px}
+.chart-card .series-key{flex:1;min-width:0;flex-wrap:nowrap;gap:6px 10px}
+.chart-card .series-key .legend{display:inline-flex;min-width:0;white-space:nowrap}
+.chart-card .series-key .legend span{overflow:hidden;text-overflow:ellipsis}
+.chart-card .primary-chart-tools{margin-left:auto}
+#plotMore{display:none}
+#plotExtras{display:flex;align-items:center;gap:4px}
+#plotExtras #chartWindow{width:auto;max-width:116px;margin-right:3px;padding:4px 7px}
+.legend.truth:before{border-top-color:var(--curve,var(--truth-curve))}
+#chartTime{white-space:nowrap;margin-left:auto}
+.inputs-card>.card-head{gap:6px}
+.inputs-card #inputSignalNote{font-size:11px}
+.compact-studio .feature-charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.signal-detail-tools{display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px}
+.signal-detail-tools .zoom-tools,.signal-detail-tools .detail-actions{padding-inline:0}
+#signalDetailValues,#signalDetailInfo{padding-inline:0}
+#signalDialog{width:min(1120px,96vw)}
+@container(max-width:625px){
+ .chart-card .series-key{gap:4px 7px}
+ .chart-card .series-key .legend span{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+ .chart-card .series-key .legend:after{content:attr(data-short);font-size:11px}
+ .chart-card .series-key .legend:before{width:11px}
+ .chart-card #plotMore{display:inline-grid}
+ .chart-card #plotExtras{display:none;position:absolute;z-index:9;top:calc(100% - 1px);right:10px;
+  padding:8px;gap:7px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}
+ .chart-card #plotMore[aria-expanded=true]+#plotExtras{display:flex}
+ .chart-card #plotExtras #chartWindow{max-width:100px}
+ .chart-card #plotExtras .plot-icon{width:32px;height:34px}
+ .chart-card #chartHeading{font-size:14px}
+}
+@container(max-width:310px){
+ .chart-card>.card-head{gap:5px;padding-inline:9px}
+ .chart-card .series-key .legend{gap:3px}
+ .chart-card .series-key .legend:before{width:8px}
+ .chart-card .series-key .legend:after{font-size:10px}
+}
