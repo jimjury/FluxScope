@@ -149,9 +149,14 @@ function buildMappings() {
   const paths=[...new Set([...S.catalog.datasets.map(x=>x.scaler),...S.catalog.weights.map(x=>x.scaler)].filter(Boolean))];
   options($('scalerSelect'),paths.map(x=>({id:x,name:x.replace('library/scalers/','')})),d.scaler || w?.scaler || '','不使用归一化转换');
   if($('inputKind').value==='normalized')$('scalerSelect').disabled=true;else $('scalerSelect').disabled=S.active;
-  $('scoreNote').textContent=Number($('warmup').value)?'前'+$('warmup').value+'点积累状态，不计入误差':'从第一条观测开始评分';
+  updateScoreNote();
   if(!S.active && !S.points.length)buildFeatureCharts(m.features);
   $('inputSignalNote').textContent=$('inputKind').value==='raw'?'输入文件原始数值':'已归一化数值';
+}
+function updateScoreNote(){
+  const warmup=Number($('warmup').value);
+  $('scoreNote').textContent=!$('targetColumn').value?'仅预测，不计算 RMSE 或 MAE':
+    (warmup?'前'+warmup+'点积累状态，不计入误差':'从第一条观测开始评分');
 }
 function buildFeatureCharts(features) {
   $('featureCharts').replaceChildren();
@@ -168,7 +173,7 @@ function requestBody() {
   if(Object.values(mapping).some(x=>!x))throw new Error('请为每个模型特征选择对应数据列。');
   const d=selectedData(),m=selectedModel(),w=selectedWeight();
   if(!d||!m||!w)throw new Error('请选择模型、权重和测试序列。');
-  const warmup=Number($('warmup').value),factor=Number($('targetFactor').value);
+  const warmup=Number($('warmup').value),factor=$('targetColumn').value?Number($('targetFactor').value):1;
   if(!Number.isInteger(warmup)||warmup<0)throw new Error('不评分点数必须为非负整数。');
   if(!Number.isFinite(factor)||factor===0)throw new Error('真实值倍率必须为有限非零数值。');
   return {python:python(),model_id:m.id,weight_id:w.id,dataset_id:d.id,mapping,
@@ -243,7 +248,7 @@ async function poll(runId) {
 function updateReadout(){
   const p=S.points[S.points.length-1];if(!p)return;
   const u=unit(),display=u==='%'?Math.max(0,Math.min(100,p.prediction)):p.prediction;$('lcdValue').textContent=num(display);$('lcdUnit').textContent=u;
-  $('lcdIndex').textContent='#'+(p.row+1);$('lcdState').textContent=display!==p.prediction?'原始预测 '+num(p.prediction)+'%':(p.is_scored?'正在评分':'初始化 · 不评分');
+  $('lcdIndex').textContent='#'+(p.row+1);$('lcdState').textContent=display!==p.prediction?'原始预测 '+num(p.prediction)+'%':(p.is_scored?'正在评分':p.truth==null?'仅预测 · 不评分':'初始化 · 不评分');
   $('lcdTime').textContent=num(p.time)+' s';$('lcdBar').style.width=Math.max(0,Math.min(100,p.prediction))+'%';
   $('truthValue').textContent=p.truth==null?'未提供':num(p.truth)+u;
   $('errorValue').textContent=p.error==null?'—':(p.error>0?'+':'')+num(p.error)+' '+metricUnit();
@@ -314,7 +319,7 @@ async function loadRun(id){
     syncSelection('model',w.model_id);
     syncSelection('weight',w.id);
     $('warmup').value=req.warmup??0;$('targetFactor').value=req.target_factor??1;
-    $('targetColumn').value=req.target_column||'';$('timeColumn').value=req.time_column||'';
+    $('targetColumn').value=req.target_column||'';$('timeColumn').value=req.time_column||'';updateScoreNote();
     $('scalerSelect').value=req.scaler_path||'';
     for(const el of $('featureMapping').querySelectorAll('select'))el.value=req.mapping?.[el.dataset.feature]||el.dataset.feature;
     $('maxPoints').value=req.max_points||'';
@@ -347,7 +352,10 @@ async function importData(){
     const p=await api('/api/preview',{python:python(),data_path:f.path,format});
     const d=await api('/api/import-data',{path:f.path,name:$('importDataName').value||f.name,kind:$('importDataKind').value,columns:p.columns,rows:p.rows,format});
     S.catalog=await api('/api/catalog');$('datasetGroup').value='custom';$('inputKind').value=d.kind;renderDatasets(d.id,false);
-    $('importDataResult').textContent='已登记 '+p.rows+' 行；列：'+p.columns.join(' / ');toast('数据已导入，可在左侧设置列映射。');
+    const flagged=Object.entries(p.numeric??{}).filter(([,v])=>v.missing_rows>0).map(([k,v])=>k+'（'+v.missing_rows+' 条）');
+    const warning=flagged.length?' 检测到空白或非数值：'+flagged.join('、')+'。推理前会检查所选列。':'';
+    $('importDataResult').textContent='已登记 '+p.rows+' 行；列：'+p.columns.join(' / ')+'。'+warning;
+    toast(flagged.length?'数据已导入，部分列有空白或非数值，请查看导入提示。':'数据已导入，可在左侧设置列映射。');
   }finally{btn.disabled=false;}
 }
 async function importModel(){
@@ -467,7 +475,8 @@ function bind(){
   $('datasetGroup').onchange=()=>renderDatasets();
   $('inputKind').onchange=()=>renderDatasets();
   $('dataSelect').onchange=()=>dataChanged();
-  $('warmup').oninput=()=>{$('scoreNote').textContent=Number($('warmup').value)?'前'+$('warmup').value+'点积累状态，不计入误差':'从第一条观测开始评分';};
+  $('warmup').oninput=updateScoreNote;
+  $('targetColumn').onchange=updateScoreNote;
   $('envSelect').onchange=()=>{$('pythonPath').value=$('envSelect').value;$('probeResult').textContent='';};
   $('startBtn').onclick=guard(start);
   $('pauseBtn').onclick=guard(async()=>{S.paused=!S.paused;await control({paused:S.paused});$('pauseBtn').textContent=S.paused?'▶ 继续':'Ⅱ 暂停';setStatus(S.paused?'paused':'running');log(S.paused?'已暂停；隐藏状态保留。':'继续当前序列。');});

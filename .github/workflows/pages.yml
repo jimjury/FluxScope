@@ -23,6 +23,7 @@ jobs:
           node --check site/app.js
           node --check site/bridge.js
           node --check site/gru-worker.js
+          node --test tests/input-validation.cjs
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:

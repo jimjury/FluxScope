@@ -129,8 +129,8 @@ def run(request_path):
                     peak_memory = max(peak_memory or 0, current_memory)
             y = None if true is None else float(true[i])
             error = None if y is None else value - y
-            is_scored = i >= warmup
-            if is_scored and error is not None:
+            is_scored = error is not None and i >= warmup
+            if is_scored:
                 squared += error * error
                 absolute += abs(error)
                 scored += 1

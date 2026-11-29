@@ -27,12 +27,20 @@
    const response=await nativeFetch(new URL(path,base));if(!response.ok)throw Error('资源不存在：'+path);
    return response.text();
  }
+ function numericCell(value){
+   if(typeof value==='number')return Number.isFinite(value)?value:NaN;
+   if(typeof value!=='string'||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(value.trim()))return NaN;
+   const n=Number(value);
+   return Number.isFinite(n)?n:NaN;
+ }
  function parse(text,name='data.csv'){
    if(/\.jsonl$|\.ndjson$/i.test(name))return text.trim().split(/\r?\n/).filter(Boolean).map(l=>JSON.parse(l));
    if(/\.json$/i.test(name)){
-     let v=JSON.parse(text);if(v.data)v=v.data;
+     let v=JSON.parse(text);if(Array.isArray(v?.data))v=v.data;
      if(Array.isArray(v))return v;
-     const keys=Object.keys(v);return Array.from({length:v[keys[0]].length},(_,i)=>Object.fromEntries(keys.map(k=>[k,v[k][i]])));
+     const keys=Object.keys(v??{}), n=v?.[keys[0]]?.length;
+     if(!keys.length||keys.some(k=>!Array.isArray(v[k])||v[k].length!==n))throw Error('JSON列必须是等长数组');
+     return Array.from({length:n},(_,i)=>Object.fromEntries(keys.map(k=>[k,v[k][i]])));
    }
    const delimiter=name.endsWith('.tsv')?'\t':(text.split(/\r?\n/,1)[0].includes(';')?';':',');
    const records=[];let row=[],cell='',quoted=false;
@@ -40,18 +48,21 @@
      const c=text[i];
      if(c==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}
      else if(c===delimiter&&!quoted){row.push(cell);cell='';}
-     else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(v=>v.trim()))records.push(row);row=[];cell='';}
+     else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.length>1||row.some(v=>v.trim()))records.push(row);row=[];cell='';}
      else cell+=c;
    }
    if(quoted)throw Error('CSV引号未闭合');
-   if(cell||row.length){row.push(cell);records.push(row);}
+   if(cell.trim()||row.length){row.push(cell);records.push(row);}
    const headers=(records.shift()||[]).map(s=>s.replace(/^\uFEFF/,'').trim());
    if(!headers.length||new Set(headers).size!==headers.length)throw Error('表头为空或重复');
    return records.map((r,i)=>{if(r.length!==headers.length)throw Error('第'+(i+2)+'行列数与表头不一致');return Object.fromEntries(headers.map((h,j)=>[h,r[j].trim()]));});
  }
  async function table(path){
    if(!/\.(csv|tsv|txt|json|jsonl|ndjson)$/i.test(path))throw Error('在线版支持CSV、TSV、JSON/JSONL；Excel/Parquet等请使用本地版');
-   const rows=parse(await asset(path),path);if(!rows.length)throw Error('数据为空');return rows;
+   const rows=parse(await asset(path),path);if(!rows.length)throw Error('数据为空');
+   const invalid=rows.findIndex(row=>!row||typeof row!=='object'||Array.isArray(row));
+   if(invalid>=0)throw Error('第'+(invalid+1)+'条数据不是有效的数据记录');
+   return rows;
  }
  async function getJob(runId){
    const j=jobs.get(runId)||await persisted('get',runId);
@@ -75,8 +86,10 @@
    if(action==='/api/envs')return json({envs:[{path:'browser',name:'浏览器 CPU',current:true}]});
    if(action==='/api/probe')return json({python:'browser',version:'浏览器模式',cuda:false,packages:{GRU:'内置JavaScript / Web Worker'}});
    if(action==='/api/preview'){
-     const rows=await table(body.data_path),columns=Object.keys(rows[0]),numeric={};
-     for(const c of columns){const a=rows.map(r=>r[c]).filter(v=>v!==''&&v!==null&&v!==undefined).map(Number).filter(Number.isFinite);
+     const rows=await table(body.data_path),keys=new Set(),numeric=Object.create(null);
+     for(const row of rows)for(const key of Object.keys(row))keys.add(key);
+     const columns=[...keys];
+     for(const c of columns){const a=rows.map(r=>r[c]).map(numericCell).filter(Number.isFinite);
        numeric[c]={numeric_rows:a.length,missing_rows:rows.length-a.length,min:a.length?a.reduce((x,y)=>Math.min(x,y),Infinity):null,max:a.length?a.reduce((x,y)=>Math.max(x,y),-Infinity):null};}
      return json({rows:rows.length,columns,sample:rows.slice(0,6),numeric});
    }
