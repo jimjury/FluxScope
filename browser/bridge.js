@@ -70,6 +70,7 @@
  }
  function csv(job){
    const cols=['row','time','prediction','truth','error','is_scored','inference_ms'].map(k=>[k,p=>p[k]]);
+   if(job.request?.axis_column)cols.push(['axis_x',p=>p.axis_x]);
    for(const spec of job.request?.model?.outputs||[]){
      for(const field of ['prediction','truth','error','is_scored'])cols.push(['output.'+spec.id+'.'+field,p=>p.outputs?.[spec.id]?.[field]]);
    }

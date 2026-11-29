@@ -106,7 +106,8 @@ function validateInput(req,columns,n){
     return {offset,scale};
   });
   const rowCount=data.length,times=new Float64Array(n),truths=new Map(rules.map(r=>[r.id,new Float64Array(n)]));
-  let previousTime=-Infinity;
+  const axis=req.axis_column?new Float64Array(n):null;
+  let previousTime=-Infinity,previousAxis=-Infinity;
   function invalid(i,column,role,hint){
     throw Error('第'+(i+1)+'条数据，'+role+'列「'+column+'」缺失或不是有效数值。'+hint);
   }
@@ -129,8 +130,15 @@ function validateInput(req,columns,n){
     if(t<previousTime)throw Error('第'+(i+1)+'条数据，时间列「'+time+'」小于上一条，必须非递减。');
     if(i<n)times[i]=t;
     previousTime=t;
+    if(axis){
+      const x=numericCell(row[req.axis_column]);
+      if(!Number.isFinite(x))invalid(i,req.axis_column,'横轴','请选择完整的数值坐标列，或留空使用样本序号。');
+      if(x<previousAxis)throw Error('第'+(i+1)+'条数据，横轴列「'+req.axis_column+'」小于上一条。请使用非递减坐标，或改用样本序号；不会重排数据。');
+      if(i<n)axis[i]=x;
+      previousAxis=x;
+    }
   }
-  return {times,truths,scaling};
+  return {times,truths,scaling,axis};
 }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function replay(req){
@@ -148,7 +156,7 @@ async function replay(req){
     if(!Number.isInteger(warmup)||warmup<0)throw Error('不评分点数必须为非负整数');
     if(!Number.isInteger(limit)||limit<=0)throw Error('最大推理点数必须为正整数');
     const n=Math.min(limit,data.length);
-    const {times,truths,scaling}=validateInput(req,columns,n);
+    const {times,truths,scaling,axis}=validateInput(req,columns,n);
     const started=performance.now(),points=[],durations=[];
     const totals=new Map(specs.map(s=>[s.id,{sq:0,abs:0,scored:0}]));
     const first=specs[0].id;
@@ -176,6 +184,7 @@ async function replay(req){
       }));
       const p={row:i,time,...outputs[first],inference_ms:dt,memory_MiB:null,memory_peak_MiB:null,
         features:physical,...(Object.hasOwn(model,'outputs')?{outputs}:{})};
+      if(axis)p.axis_x=axis[i];
       points.push(p);durations.push(dt);batch.push(p);
       if(control.speed!=='max'||performance.now()-lastFlush>35||i===n-1){postMessage({type:'points',points:batch.splice(0)});lastFlush=performance.now();}
       if(control.speed!=='max'&&i<n-1){

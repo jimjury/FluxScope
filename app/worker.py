@@ -66,7 +66,7 @@ def run(request_path):
     if device == 'cuda' and request['model'].get('adapter', 'builtin') in ['builtin', 'torchscript'] and (torch is None or not torch.cuda.is_available()):
         raise ValueError('CUDA is unavailable in the selected environment')
     data_started = time.perf_counter()
-    x, physical, true, times, original_rows = prepare(request, model)
+    x, physical, true, times, original_rows, axis = prepare(request, model, with_chart_axis=True)
     data_seconds = time.perf_counter() - data_started
     load_started = time.perf_counter()
     predictor = create(model, weight, device)
@@ -98,6 +98,8 @@ def run(request_path):
     headers = ['row', 'time', 'prediction', 'truth', 'error', 'is_scored', 'inference_ms', 'memory_MiB']
     fields = ('prediction', 'truth', 'error', 'is_scored')
     target_headers = [f"output.{spec['id']}.{field}" for spec in specs for field in fields] if explicit else []
+    if axis is not None:
+        headers.append('axis_x')
     headers += target_headers
     names = model['features']
     feature_headers = [f'input.{j+1}.{name}' for j, name in enumerate(names)] if explicit or set(names) & set(headers) else names
@@ -155,6 +157,8 @@ def run(request_path):
             primary = outcomes[first]
             point = {'row': i, 'time': float(times[i]), **{k: primary[k] for k in fields},
                      'inference_ms': dt, 'memory_MiB': current_memory}
+            if axis is not None:
+                point['axis_x'] = float(axis[i])
             if explicit:
                 for key, result in outcomes.items():
                     point.update({f'output.{key}.{k}': result[k] for k in fields})

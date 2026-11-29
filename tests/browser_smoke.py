@@ -170,6 +170,75 @@ def many_targets(browser, port, errors):
     page.close()
 
 
+def axis_and_display(browser, port, errors):
+    page=browser.new_page(viewport={'width':390,'height':900},accept_downloads=True)
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    assert page.evaluate("document.getElementById('mainChart')._chart == null")
+    page.locator('[data-tab=assets]').click()
+    spec=[dict(id='SOC',label='SOC'),dict(id='Health',label='SOH',unit='%',factor=100),dict(id='Temp',unit='°C')]
+    upload(page,'#importWeightFile','scales.flux.json',json.dumps(fixture(['load'],spec,[.75,.5,-.003])),'application/json')
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('已登记')
+    upload(page,'#importDataFile','axes.csv','load,cycle_km,SOC,Health,Temp\n1,10.25,0,0,-.009\n2,12.5,.5,50,-.002\n3,14.75,1,100,-.008\n','text/csv')
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 3 行')
+    page.locator('[data-tab=studio]').click()
+    expect(page.locator('#chartTime')).to_have_text('样本序号')
+    page.locator('#openAdvanced').click()
+    page.locator('#axisColumn').select_option('cycle_km')
+    page.locator('#closeAdvanced').click()
+    expect(page.locator('#chartTime')).to_have_text('cycle_km')
+    page.locator('#trustedModel').check()
+    page.locator('#speedRange').fill('6')
+    page.locator('#startBtn').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.t0 === 10.25")
+    page.wait_for_function("document.getElementById('mainChart')._chart?.high === 1")
+    expect(page.locator('#lcdValue')).to_have_text('0.75')
+    page.locator('#targetDisplay').select_option('ratioPercent')
+    expect(page.locator('#lcdValue')).to_have_text('75')
+    expect(page.locator('#lcdUnit')).to_have_text('%')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.high === 100")
+    page.locator('#mainChart').press('ArrowLeft')
+    expect(page.locator('#targetInspect')).to_contain_text('cycle_km = 12.5 · 预测 75 % · 真值 50 %')
+    page.locator('#chartAxis').select_option('sample')
+    expect(page.locator('#targetInspect')).to_contain_text('样本序号 = 2')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.t1 === 3")
+    page.locator('#targetFocus').select_option('Health')
+    expect(page.locator('#lcdValue')).to_have_text('50')
+    expect(page.locator('#targetDisplay option[value=ratioPercent]')).to_have_count(0)
+    page.locator('#targetDisplay').select_option('asPercent')
+    expect(page.locator('#lcdValue')).to_have_text('50')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.high === 100")
+    page.locator('#targetDisplay').select_option('raw')
+    expect(page.locator('#lcdValue')).to_have_text('0.5')
+    expect(page.locator('#lcdUnit')).to_have_text('')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.high === 1")
+    page.locator('#targetFocus').select_option('Temp')
+    expect(page.locator('#targetDisplay option[value=asPercent]')).to_have_count(0)
+    page.wait_for_function("document.getElementById('mainChart')._chart?.high === -0.002")
+    page.locator('#targetFocus').select_option('SOC')
+    expect(page.locator('#lcdValue')).to_have_text('75')
+    page.locator('#openResults').click()
+    with page.expect_download() as download:
+        page.locator('#downloadCsv').click()
+    rows=list(csv.DictReader(io.StringIO(download.value.path().read_text(encoding='utf-8-sig'))))
+    assert [float(x['axis_x']) for x in rows]==[10.25,12.5,14.75]
+    assert [float(x['time']) for x in rows]==[0,1,2]
+    assert float(rows[-1]['output.SOC.prediction'])==.75
+    assert float(rows[-1]['output.Health.prediction'])==50
+    page.locator('#closeResults').click()
+    page.locator('[data-tab=history]').click()
+    page.locator('[data-load-run]').first.click()
+    expect(page.locator('#pointCounter')).to_have_text('3')
+    page.locator('#chartAxis').select_option('auto')
+    expect(page.locator('#chartTime')).to_have_text('cycle_km')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.t1 === 14.75")
+    page.wait_for_function('document.documentElement.scrollWidth <= innerWidth+1')
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -264,6 +333,7 @@ def main():
             page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
             assert page.locator('#targetCanvas0').bounding_box()['width']>100
         many_targets(browser, server.server_port, errors)
+        axis_and_display(browser, server.server_port, errors)
         for width in (10, 30):
             many_signals(browser, server.server_port, width, errors)
         assert not errors,errors

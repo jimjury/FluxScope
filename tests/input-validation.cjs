@@ -175,3 +175,14 @@ test('multi-target GRU enforces ordered dimensions and scores each output indepe
     assert.equal(bad.types.length,0);
   }
 });
+
+test('a numeric chart coordinate is separate from pacing and validated before replay', async () => {
+  const run=setup(), rows=parser.parse(clean).map((r,i)=>({...r,cycle:10+i*2}));
+  const result=await run({...request(rows),axis_column:'cycle'});
+  assert.deepEqual(result.points.map(p=>p.axis_x),[10,12,14,16]);
+  assert.deepEqual(result.points.map(p=>p.time),[0,1,1,2]);
+  rows[2].cycle=null;
+  assert.match((await run({...request(rows),axis_column:'cycle'})).error,/第3条数据.*横轴列「cycle」/);
+  rows[2].cycle=9;
+  assert.match((await run({...request(rows),axis_column:'cycle'})).error,/横轴列「cycle」.*非递减/);
+});

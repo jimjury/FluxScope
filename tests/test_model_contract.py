@@ -51,6 +51,17 @@ class ModelContractTest(unittest.TestCase):
         self.assertEqual(rows[0]['input.1.a'],'1.0')
         self.assertEqual(rows[0]['input.4.d'],'4.0')
 
+    def test_chart_coordinate_has_no_effect_on_replay_time_or_scores(self):
+        d=self.execute('with_axis',dict(self.req,axis_column='sensorA'))
+        rows=list(csv.DictReader((d/'predictions.csv').read_text(encoding='utf-8-sig').splitlines()))
+        self.assertEqual([float(r['axis_x']) for r in rows],[1,2,3])
+        self.assertEqual([float(r['time']) for r in rows],[0,1,2])
+        self.assertEqual(json.loads((d/'summary.json').read_text())['target_metrics']['Temp']['scored'],2)
+        with self.assertRaisesRegex(ValueError,'横轴列.*非递减'):
+            self.execute('decreasing_axis',dict(self.req,axis_column='t_truth'))
+        with self.assertRaisesRegex(ValueError,'横轴列.*unused'):
+            self.execute('blank_axis',dict(self.req,axis_column='unused'))
+
     def test_missing_truth_allowed_only_when_unbound(self):
         (self.root/'rows.csv').write_text('sensorB,sensorA,d,c,time,t_truth,e_truth\n2,1,4,3,0,3,\n3,2,5,4,1,5,10\n4,3,6,5,2,0,13\n',encoding='utf8')
         with self.assertRaisesRegex(ValueError,'第1条数据.*e_truth'):

@@ -242,3 +242,8 @@ html:has(.compact-studio){scroll-padding-bottom:90px}
   .compact-studio #studioPage>*{flex-shrink:0}
   .compact-studio .observatory{height:clamp(310px,52dvh,620px)}
 }
+.chart-axis-label,.display-control{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:0}
+.chart-axis-label select,.display-control select{width:auto;max-width:210px;min-width:0;margin:0;padding:4px 8px}
+.chart-axis-label{min-width:0;margin-right:5px}
+.display-control{padding:0 12px 5px}
+@media(max-width:650px){.readout-card .display-control{grid-column:1/-1}}

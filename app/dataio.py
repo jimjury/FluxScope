@@ -135,7 +135,7 @@ def preview(path, options=None):
             'numeric': numeric}
 
 
-def prepare(request, model):
+def prepare(request, model, *, with_chart_axis=False):
     import pandas as pd
     import numpy as np
     from app.storage import local, read_json
@@ -185,6 +185,16 @@ def prepare(request, model):
         with np.errstate(over='ignore'):
             times = np.arange(len(f), dtype=np.float64) * interval
         _check_finite(times, '合成时间', '时间', '请检查采样间隔。')
+    axis_col = request.get('axis_column')
+    axis = None
+    if axis_col:
+        if axis_col not in f.columns:
+            raise ValueError('找不到横轴列「' + axis_col + '」')
+        axis = _numeric(f[axis_col])
+        _check_finite(axis, axis_col, '横轴', '请选择完整的数值坐标列，或留空使用样本序号。')
+        bad = np.flatnonzero(axis[1:] < axis[:-1])
+        if len(bad):
+            raise ValueError(f'第{bad[0]+2}条数据，横轴列「{axis_col}」小于上一条。请使用非递减坐标，或改用样本序号；不会重排数据。')
     # Always replay from row zero so historical state is not silently discarded.
     limit = int(request.get('max_points') or len(f))
     if limit <= 0:
@@ -198,4 +208,5 @@ def prepare(request, model):
         truth = {key: y[:n] for key, y in labels.items()}
     else:
         truth = next((y[:n] for y in labels.values()), None)
-    return x[:n], physical[:n], truth, times[:n], len(f)
+    result = (x[:n], physical[:n], truth, times[:n], len(f))
+    return (*result, None if axis is None else axis[:n]) if with_chart_axis else result
