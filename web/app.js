@@ -38,10 +38,57 @@ const unit = () => presentation(focusSpec()).unit;
 const metricFor = o => presentation(o).unit.trim().normalize('NFKC')==='%'?'百分点':presentation(o).unit;
 const metricUnit = () => metricFor(focusSpec());
 const converted = (v,o,absolute=false) => Number.isFinite(v)?v*(absolute?Math.abs(presentation(o).factor):presentation(o).factor):null;
-function displayNum(v,digits=6){
+function displayNum(v,digits=3){
   if(!Number.isFinite(v))return '—';
-  if(v!==0&&(Math.abs(v)<10**(-digits)||Math.abs(v)>=1e9))return Number(v.toPrecision(6)).toString();
-  return num(v,digits);
+  const precision=Math.max(0,Math.min(3,digits)),m=Math.abs(v);
+  if(m!==0&&(m<1e-3||m>=1e9)){
+    const [mantissa,exponent]=v.toExponential(precision).split('e');
+    return Number(mantissa)+'e'+Number(exponent);
+  }
+  return num(v,precision);
+}
+function scaleLabels(low,high,divisions){
+  const step=Math.abs(high/divisions-low/divisions);
+  const values=Array.from({length:divisions+1},(_,i)=>{
+    const t=i/divisions,v=high*(1-t)+low*t;
+    // A nearly symmetric axis can have a tiny computed midpoint; draw the actual zero grid line.
+    return i>0&&i<divisions&&low<0&&high>0&&step>0&&Math.abs(v)/step<.001?0:v;
+  });
+  const requested=Number.isFinite(step)&&step>0?Math.max(0,1-Math.floor(Math.log10(step))):3;
+  const labelsFor=(base=0)=>values.map(v=>displayNum(v-base,requested));
+  let base=0,labels=labelsFor();
+  if(new Set(labels).size!==labels.length&&low*high>0){
+    const candidate=Number(displayNum(values[Math.floor(values.length/2)]));
+    if(Number.isFinite(candidate)){
+      const alternative=labelsFor(candidate);
+      if(new Set(alternative).size>new Set(labels).size){base=candidate;labels=alternative;}
+    }
+  }
+  const seen=new Set();
+  return {base,ticks:values.flatMap((value,i)=>{
+    if(seen.has(labels[i]))return [];
+    seen.add(labels[i]);return [{value,label:labels[i]}];
+  })};
+}
+const SIGNAL_EXPAND='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5M4 4l5 5m11-5-5 5m5 11-5-5M4 20l5-5"/></svg>';
+let measureReadout,readoutFitKey='';
+function fitReadout(){
+  const value=$('lcdValue'),unit=$('lcdUnit'),box=value.parentElement,width=box.clientWidth;
+  if(!width)return;
+  const style=getComputedStyle(value),max=width<170?33:38;
+  const key=JSON.stringify([width,value.textContent,unit.textContent,style.fontFamily,style.fontWeight]);
+  if(key===readoutFitKey)return;
+  readoutFitKey=key;
+  measureReadout??=document.createElement('canvas').getContext('2d');
+  measureReadout.font=style.fontWeight+' '+max+'px '+style.fontFamily;
+  const natural=Math.max(1,measureReadout.measureText(value.textContent).width);
+  const unitStyle=getComputedStyle(unit);
+  measureReadout.font=unitStyle.fontWeight+' '+unitStyle.fontSize+' '+unitStyle.fontFamily;
+  const unitWidth=unit.textContent?measureReadout.measureText(unit.textContent).width+6:0;
+  const stacked=unitWidth>width*.36||width-unitWidth<natural*16/max;
+  box.classList.toggle('stacked',stacked);
+  const available=width-(stacked?0:unitWidth)-4;
+  value.style.setProperty('--lcd-fit',Math.max(8,Math.min(max,available*max/natural))+'px');
 }
 const INDEX_AXIS=Object.freeze({id:'sample',name:'Index Number',value:p=>p.row+1});
 const dataAxis=()=>INDEX_AXIS;
@@ -49,10 +96,10 @@ const axisReadout=p=>'Index #'+displayNum(INDEX_AXIS.value(p));
 function renderDisplayOptions(o,known){
   $('displayControl').classList.toggle('hidden',!known);
   const specUnit=(o.unit||'').trim().normalize('NFKC');
-  const choices=[{id:'declared',name:'按模型声明'},{id:'raw',name:'模型原始值'}];
+  const choices=[{id:'declared',name:'模型声明'},{id:'raw',name:'原始数值'}];
   if(!specUnit||['1','ratio','fraction','比例','无量纲'].includes(specUnit.toLowerCase())){
-    choices.push({id:'ratioPercent',name:'百分比：比例 ×100'},{id:'asPercent',name:'百分比：数值不变'});
-  }else if(specUnit==='%')choices.push({id:'asPercent',name:'百分比：数值不变'});
+    choices.push({id:'ratioPercent',name:'比例 ×100'},{id:'asPercent',name:'百分数原值'});
+  }else if(specUnit==='%')choices.push({id:'asPercent',name:'百分数原值'});
   options($('targetDisplay'),choices,S.displayModes?.get(o.id)||'declared');
 }
 const displayName = value => String(value??'');
@@ -423,7 +470,7 @@ function updateScoreNote(){
     '已绑定 '+targets+' 个真值'+(warmup?' · 前 '+warmup+' 点不计分':' · 从首点评分');
 }
 function describeSignals(kind){
-  S.signalValueNote=kind==='normalized'?'显示文件中的处理数值，不再归一化':'显示映射后、缩放前的输入值';
+  S.signalValueNote=kind==='normalized'?'显示文件中的处理数值':'显示映射后、缩放前的输入值';
 }
 async function loadRawCharts(){
   const d=selectedData(),key=d?JSON.stringify([d.id,d.path,d.format,python()]):null;
@@ -464,8 +511,8 @@ function renderRawCharts(){
   for(const {name,i,points} of state.visible){
     const card=document.createElement('article');card.className='card feature-chart';
     const header=document.createElement('header'),label=document.createElement('span');label.textContent=name;label.title=name;
-    const detail=document.createElement('button');detail.type='button';detail.className='secondary signal-detail';detail.textContent='放大';
-    detail.setAttribute('aria-label','放大 '+name);detail.disabled=!points.some(p=>Number.isFinite(p.features[0]));
+    const detail=document.createElement('button');detail.type='button';detail.className='plot-icon signal-detail';detail.innerHTML=SIGNAL_EXPAND;
+    detail.setAttribute('aria-label','放大 '+name);detail.title='放大 '+name;detail.disabled=!points.some(p=>Number.isFinite(p.features[0]));
     detail.onclick=()=>openSignalDetail({i:0,exportIndex:i,raw:true},name,points,state.note+(shown<rows?' · 文件前 '+shown+' 行':''));
     const canvas=document.createElement('canvas');canvas.id='rawCanvas'+i;canvas.setAttribute('aria-label',name);
     header.append(label,detail);card.append(header,canvas);
@@ -528,7 +575,7 @@ function renderSignalBrowser() {
     const c=document.createElement('article');c.className='feature-chart';
     const title=f.column&&f.column!==f.name?f.name+' ← '+f.column:f.name;
     c.innerHTML='<header><span title="'+esc(title)+'">'+esc(title)+'</span><b id="featureValue'+f.i+'">—</b>'+
-      (large?'<button type="button" class="signal-pin"></button>':'')+'<button type="button" class="signal-detail">放大</button>'+
+      (large?'<button type="button" class="signal-pin"></button>':'')+'<button type="button" class="plot-icon signal-detail">'+SIGNAL_EXPAND+'</button>'+
       '</header><canvas id="featureCanvas'+f.i+'" aria-label="'+esc(title)+'"></canvas>';
     if(large){
       const button=c.querySelector('button'), pinned=pins.has(f.name);
@@ -543,7 +590,7 @@ function renderSignalBrowser() {
       };
     }
     const detail=c.querySelector('.signal-detail');
-    detail.setAttribute('aria-label','放大 '+title);
+    detail.setAttribute('aria-label','放大 '+title);detail.title='放大 '+title;
     detail.onclick=()=>openSignalDetail(f,title);
     charts.append(c);
   });
@@ -556,7 +603,7 @@ function pointAtRow(points,row) {
 }
 function updateSignalValues(point){
   for(const f of S.signalView?.visible||[]) {
-    $('featureValue'+f.i).textContent=num(point?.features?.[f.i]);
+    $('featureValue'+f.i).textContent=displayNum(point?.features?.[f.i]);
   }
 }
 function bindSignalBrowser(){
@@ -731,7 +778,7 @@ function renderTargetCharts(point,pinned){
 }
 function renderFocusReadout(point){
   const o=focusSpec(),p=resultFor(point,o),m=scopedSummary(o),u=metricUnit();
-  $('lcdValue').textContent=displayNum(converted(p.prediction,o));
+  $('lcdValue').textContent=displayNum(converted(p.prediction,o));fitReadout();
   $('truthValue').textContent=Number.isFinite(p.truth)?formatTargetValue(p.truth,o):hasTruth(o)?'—':'未提供';
   $('errorValue').textContent=Number.isFinite(converted(p.error,o))?(converted(p.error,o)>0?'+':'')+displayNum(converted(p.error,o))+(u?' '+u:''):'—';
   $('rmseValue').textContent=displayNum(converted(m?.RMSE??p.rmse,o,true),2);
@@ -858,8 +905,8 @@ function renderLibrary(){
       $('importOutputFactor').value=m.output_factor??1;
       $('importOutputUnit').value=m.output_unit||'';$('importOutputName').value=m.output_name||'';
     };
-    const archiveButton=document.createElement('button');archiveButton.id='archiveImportedWeight';archiveButton.className='secondary full';archiveButton.textContent=S.browserEdition?'移除左侧选中的用户模型 / 权重':'归档左侧选中的用户权重';
-    $('importModelBtn').after(archiveButton);
+    const archiveButton=document.createElement('button');archiveButton.id='archiveImportedWeight';archiveButton.className='secondary';archiveButton.textContent=S.browserEdition?'移除左侧选中的用户模型 / 权重':'归档左侧选中的用户权重';
+    $('clearBrowserResources').before(archiveButton);
     archiveButton.onclick=guard(async()=>{
       const w=selectedWeight();if(!w?.imported)throw new Error('请先在左侧选择一条用户导入的权重配置。内置正式配置保持只读。');
       if(!confirm(S.browserEdition?'移除浏览器中的这份模型和权重？运行档案和原文件不受影响。':'归档此配置？文件和旧登记快照会保留，可从 Archive 恢复。'))return;
@@ -1177,8 +1224,6 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
   }
   const css=getComputedStyle(document.documentElement),line=css.getPropertyValue('--line').trim(),muted=css.getPropertyValue('--muted').trim();
   const compactAxes=small&&(signalCompare||config.axes);
-  const pad=compactAxes?{l:51,r:12,t:13,b:24}:small?{l:3,r:3,t:8,b:15}:{l:62,r:24,t:28,b:config.noXCaption?28:42},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
-  if(pw<=0||ph<=0)return;
   let low=Infinity,high=-Infinity;
   for(const p of points)for(const s of series){const v=s.value(p);if(v!=null&&Number.isFinite(v)){low=Math.min(low,v);high=Math.max(high,v);}}
   const empty=!Number.isFinite(low);
@@ -1190,32 +1235,34 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
   const xValue=axis.value,t0=xValue(points[0]),t1=xValue(points[points.length-1]);
   const scale=(x,a,b)=>a===b?.5:Number.isFinite(b-a)?(x-a)/(b-a):(x/2-a/2)/(b/2-a/2);
   const lerp=(a,b,t)=>a*(1-t)+b*t;
-  const tick=(n,step)=>{
-    if(!Number.isFinite(n))return '—';
-    const decimals=Number.isFinite(step)&&step>0?Math.max(0,1-Math.floor(Math.log10(step))):2;
-    return Math.abs(n)>=1e9||(n!==0&&Math.abs(n)<.001)||decimals>9?
-      Number(n.toPrecision(12)).toString():num(n,decimals);
-  };
+  const yScale=scaleLabels(low,high,small?2:4),withAxes=!small||compactAxes;
+  ctx.font=(small?'10':'11')+'px Consolas';
+  const needed=withAxes?Math.max(...yScale.ticks.map(mark=>ctx.measureText(mark.label).width),0):0;
+  const pad=compactAxes?{l:Math.max(46,Math.min(w*.36,Math.ceil(needed)+12)),r:12,t:yScale.base?24:13,b:24}:
+    small?{l:3,r:3,t:8,b:15}:{l:Math.max(62,Math.min(w*.36,Math.ceil(needed)+24)),r:24,t:28,b:config.noXCaption?28:42};
+  const pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
+  if(pw<=0||ph<=0)return;
   const xx=x=>pad.l+scale(x,t0,t1)*pw;
   const yy=y=>pad.t+(1-scale(y,low,high))*ph;
-  ctx.lineWidth=1;ctx.strokeStyle=line;ctx.fillStyle=muted;ctx.font=(small?'10':'11')+'px Consolas';ctx.textAlign='right';
-  const divisions=small?2:4;
-  for(let i=0;i<=divisions;i++){
-    const y=pad.t+ph*i/divisions;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();
-    if(!small||compactAxes)ctx.fillText(tick(lerp(high,low,i/divisions),Math.abs(high/divisions-low/divisions)),pad.l-(small?6:14),y+3,pad.l-10);
+  ctx.lineWidth=1;ctx.strokeStyle=line;ctx.fillStyle=muted;ctx.textAlign='right';
+  for(const {value,label} of yScale.ticks){
+    const y=yy(value);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();
+    if(withAxes)ctx.fillText(label,pad.l-(small?6:13),y+3,pad.l-8);
   }
   if(compactAxes||!small){
     if(!small){
       ctx.textAlign='left';ctx.fillStyle=css.getPropertyValue('--text').trim();
-      if(axisTitle)ctx.fillText(axisTitle,pad.l,14,Math.max(20,pw));
+      const title=[axisTitle,yScale.base?'相对 '+displayNum(yScale.base):''].filter(Boolean).join(' · ');
+      if(title)ctx.fillText(title,pad.l,14,Math.max(20,pw));
       ctx.fillStyle=muted;
       if(!config.noXCaption){ctx.textAlign='center';ctx.fillText(axis.name,pad.l+pw/2,h-5,pw);}
     }
-    const ticks=compactAxes?1:pw<420?3:4,step=Math.abs(t1/ticks-t0/ticks);
+    if(compactAxes&&yScale.base){ctx.textAlign='left';ctx.fillText('相对 '+displayNum(yScale.base),pad.l,12,pw);}
+    const ticks=compactAxes?1:pw<420?3:4;
     const labels=new Set();
     for(let i=0;i<=ticks;i++){
       const candidate=lerp(t0,t1,i/ticks),value=axis.id==='sample'?Math.round(candidate):candidate;
-      const label=tick(value,step);
+      const label=axis.id==='sample'?String(value):displayNum(value);
       if(labels.has(label))continue;
       labels.add(label);ctx.textAlign=t0===t1?'center':i===0?'left':i===ticks?'right':'center';
       ctx.fillText(label,xx(value),compactAxes||config.noXCaption?h-9:h-21,Math.max(25,pw/(ticks+1)));
@@ -1256,7 +1303,7 @@ function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompa
     ctx.fillStyle=s.color;
     for(const [x,y] of singletons){ctx.beginPath();ctx.arc(x,y,small?2:3,0,Math.PI*2);ctx.fill();}
   }
-  canvas._chart={points,xx,yy,pad,w,h,t0,t1,xValue,low,high};
+  canvas._chart={points,xx,yy,pad,w,h,t0,t1,xValue,low,high,yScale};
   if(config.key){
     const bitmap=cache?.bitmap||document.createElement('canvas');
     bitmap.width=canvas.width;bitmap.height=canvas.height;bitmap.getContext('2d').drawImage(canvas,0,0);
@@ -1316,7 +1363,7 @@ function updateZoomControls(prefix,view,points){
   back.disabled=!view.back.length;reset.disabled=!view.range&&!view.selecting;
   const note=$(prefix+'Note');
   const text=view.selecting?'在图上横向拖动选区':view.range&&points.length?
-    '局部 · 样本 '+(points[0].row+1)+'–'+(points[points.length-1].row+1):'';
+    '放大 '+view.back.length+' 级 · 样本 '+(points[0].row+1)+'–'+(points[points.length-1].row+1):'';
   if(note.textContent!==text)note.textContent=text;
 }
 function bindPlotZoom(canvas,prefix,getView,clear){
@@ -1386,7 +1433,8 @@ function openSignalDetail(feature,title,points=visiblePoints(),note=S.signalValu
   S.signalDetail={feature,title,note,base:points.slice(),range:null,back:[],selecting:false,cursor:null,pinned:false};
   $('signalDetailTitle').textContent=title;
   $('signalDetailInfo').textContent=note;
-  $('detailFull').textContent=feature.raw?'完整预览范围':'全部样本';
+  const full=$('detailFull'),label=feature.raw?'完整预览范围':'全部样本';
+  full.title=label;full.setAttribute('aria-label',label);
   $('signalDialog').showModal();scheduleDraw();
 }
 function bindDetailInspector(){
@@ -1593,6 +1641,7 @@ function bind(){
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(scheduleDraw);
     observer.observe($('mainChart').parentElement);
+    const numberObserver=new ResizeObserver(fitReadout);numberObserver.observe($('lcdValue').parentElement);
   }
   $('saveChart').onclick=()=>savePlot('mainChart',focusSpec());
   $('refreshChart').onclick=()=>{

@@ -291,7 +291,7 @@ def chart_detail(browser, port, errors):
     limit=main.evaluate("el=>el._chart.points.length")
     assert limit>200
     assert page.locator('#targetCanvas0').evaluate("el=>el._chart.points.length")==limit
-    expect(page.locator('#chartZoomNote')).to_contain_text('局部')
+    expect(page.locator('#chartZoomNote')).to_contain_text('放大 1 级')
     raw5=page.locator('#featureCanvas4')
     assert raw5.evaluate("el=>el._chart.low===el._chart.points[0].features[4] && el._chart.high===el._chart.points.at(-1).features[4]")
     assert raw5.evaluate("el=>el._chart.t0===document.getElementById('mainChart')._chart.t0 && el._chart.pad.l>20")
@@ -337,10 +337,17 @@ def chart_detail(browser, port, errors):
     assert image.value.path().read_bytes().startswith(b'\x89PNG')
     page.locator('#chartZoomIn').click()
     page.wait_for_function(f"document.getElementById('mainChart')._chart.points.length < {limit}")
+    expect(page.locator('#chartZoomNote')).to_contain_text('放大 2 级')
     page.locator('#chartZoomBack').click()
     page.wait_for_function(f"document.getElementById('mainChart')._chart.points.length === {limit}")
+    page.locator('#chartZoomIn').click()
+    expect(page.locator('#chartZoomNote')).to_contain_text('放大 2 级')
+    page.set_viewport_size({'width':390,'height':844})
+    expect(page.get_by_role('button',name='恢复全图',exact=True)).to_be_visible()
     page.locator('#chartZoomReset').click()
     page.wait_for_function("document.getElementById('mainChart')._chart.points.length === 1200")
+    expect(page.locator('#chartZoomBack')).to_be_disabled()
+    page.set_viewport_size({'width':1440,'height':900})
     expect(page.locator('#featureCharts .signal-detail')).to_have_count(5)
     page.get_by_role('button',name='放大 raw_5',exact=True).click()
     expect(page.locator('#signalDialog')).to_be_visible()
@@ -352,8 +359,11 @@ def chart_detail(browser, port, errors):
     with page.expect_download() as raw:
         page.locator('#saveSignalPlot').click()
     assert raw.value.suggested_filename.endswith('_input_5.png')
+    page.locator('#detailZoomIn').click()
+    expect(page.locator('#detailZoomNote')).to_contain_text('放大 2 级')
     page.locator('#detailZoomReset').click()
     page.wait_for_function("document.getElementById('signalDetailCanvas')._chart.points.length === 1200")
+    expect(page.locator('#detailZoomBack')).to_be_disabled()
     page.set_viewport_size({'width':390,'height':844})
     page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
     expect(page.locator('#signalDialog')).to_be_visible()
@@ -672,6 +682,46 @@ def persisted_workspace(pw, port, errors):
         context.close()
 
 
+def refinement_design(browser, port, errors):
+    page=browser.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce')
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    page.locator('[data-tab=assets]').click()
+    a=page.locator('#importDataCard').bounding_box()
+    b=page.locator('#importModelCard').bounding_box()
+    assert abs(a['height']-b['height'])<1 and abs(a['width']-b['width'])<1 and a['height']<405,(a,b)
+    assert abs(page.locator('#importModelBtn').bounding_box()['y']-page.locator('#importDataBtn').bounding_box()['y'])<2
+    page.locator('[data-tab=studio]').click()
+    page.locator('#demoRun').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    page.locator('#targetDisplay').select_option('ratioPercent')
+    expect(page.locator('#lcdValue')).to_have_text('4128.925')
+    expect(page.locator('#lcdUnit')).to_have_text('%')
+    expect(page.locator('#inputSignalNote')).to_have_text('显示文件中的处理数值')
+    assert page.locator('#featureCanvas1').evaluate("c=>c._chart.yScale.ticks.some(t=>t.label==='0'&&t.value===0)")
+    assert page.evaluate("""()=>{
+      const s=scaleLabels(1e-10,7e-9,4), n=scaleLabels(1e12,1e12+.005,4), p=scaleLabels(0,100,4);
+      return s.ticks.every(t=>t.label!=='0'&&t.label.includes('e')) && n.base===1e12 &&
+        n.ticks.length===5 && p.ticks.map(t=>t.label).join(',')==='100,75,50,25,0';
+    }""")
+    for w in (1440,800,390,320):
+        page.set_viewport_size({'width':w,'height':900})
+        page.wait_for_function("document.documentElement.scrollWidth<=innerWidth+1")
+        page.wait_for_function("""()=>{
+          const value=document.querySelector('#lcdValue'),unit=document.querySelector('#lcdUnit'),box=value.parentElement;
+          const a=value.getBoundingClientRect(),b=unit.getBoundingClientRect(),c=box.getBoundingClientRect();
+          return a.left>=c.left-1&&a.right<=c.right+1&&b.left>=c.left-1&&b.right<=c.right+1;
+        }""")
+    page.locator('#featureCharts .signal-detail').nth(1).click()
+    expect(page.locator('#signalDialog')).to_be_visible()
+    for id in ('detailFull','saveSignalPlot','detailZoomSelect','detailZoomIn','detailZoomBack','detailZoomReset'):
+        node=page.locator('#'+id)
+        assert node.get_attribute('title') and node.get_attribute('aria-label')
+        expect(node.locator('svg')).to_have_count(1)
+    page.wait_for_function("document.querySelector('#signalDetailCanvas')._chart?.yScale.ticks.some(t=>t.label==='0'&&t.value===0)")
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -769,6 +819,7 @@ def main():
         batch_import(browser, server.server_port, errors)
         matching_file_metadata(browser, server.server_port, errors)
         online_demo(browser, server.server_port, errors)
+        refinement_design(browser, server.server_port, errors)
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
         chart_detail(browser, server.server_port, errors)

@@ -439,3 +439,43 @@ body[data-page=raw] .prediction-config,body[data-page=raw] #openAdvanced{display
 @media(max-width:650px){
  .primary-chart-tools .plot-float{padding:3px 4px}
 }
+
+/* Keep the two online import forms aligned without fixed heights or filler cards. */
+.browser-edition #assetsPage .asset-grid{align-items:stretch}
+.browser-edition #assetsPage .asset-grid>.form-card{display:flex;flex-direction:column;min-width:0}
+.browser-edition #assetsPage #modelNameField{order:3}
+.browser-edition #assetsPage #modelSameName,.browser-edition #assetsPage #modelQueue{order:2}
+.browser-edition #assetsPage #importDataCard>.primary,.browser-edition #assetsPage #importModelCard>.primary{order:4;align-self:stretch}
+.browser-edition #assetsPage #importDataResult,.browser-edition #assetsPage #importModelResult{order:5}
+#assetsPage .asset-grid .form-card>p:first-of-type{margin:7px 0 7px}
+#assetsPage .asset-grid .dropzone{margin:8px 0 3px;padding:8px 10px}
+#assetsPage .dropzone input[type=file]{max-width:290px}
+#assetsPage .resource-head button{padding:6px 10px}
+#assetsPage #archiveImportedWeight{width:auto;margin:0}
+@media(max-width:650px){
+ .browser-edition #assetsPage .asset-grid{align-items:start}
+}
+/* Give the selector its own full-width line and keep the value/unit inside the readout. */
+.readout-card .display-control{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+.readout-card .display-control select{width:100%;max-width:none;min-width:0;text-overflow:clip;padding-right:25px}
+.readout-card .lcd-value{min-width:0;min-height:44px;gap:5px;line-height:1.12}
+.compact-studio .readout-card #lcdValue{font-size:var(--lcd-fit,36px);white-space:nowrap;letter-spacing:-.025em}
+.readout-card #lcdUnit{min-width:0;letter-spacing:0;font-size:13px;overflow-wrap:anywhere}
+.readout-card .lcd-value.stacked{flex-direction:column;align-items:center;gap:2px}
+.readout-card .lcd-value.stacked #lcdUnit{text-align:center;max-width:100%}
+.feature-chart .plot-icon.signal-detail{padding:0;min-height:30px}
+#signalDialog .zoom-tools .plot-icon,#signalDialog .detail-actions .plot-icon{width:34px;height:34px}
+#signalDialog .detail-actions{border-left:1px solid var(--line);padding-left:8px}
+#detailZoomNote{min-width:0}
+@media(max-width:650px){.readout-card .lcd-value{min-height:42px}}
+.browser-edition #assetsPage .asset-grid>.form-card>label:not(.dropzone){margin-bottom:9px}
+.browser-edition #assetsPage .asset-grid>.form-card>.primary{margin-top:auto}
+#signalDialog .zoom-tools{order:-1}
+#assetsPage .import-heading,#assetsPage .import-help,.resource-actions{display:flex;align-items:center;gap:7px 10px;flex-wrap:wrap}
+#assetsPage .import-heading{justify-content:space-between}
+#assetsPage .import-heading h2{margin:0}
+#assetsPage .import-heading .secondary{padding:5px 8px}
+#assetsPage .import-help{margin:7px 0}
+#assetsPage .import-help p{margin:0}
+.browser-edition #assetsPage #importModelCard>h2{display:flex;align-items:center;min-height:29px}
+.resource-actions{justify-content:flex-end}
