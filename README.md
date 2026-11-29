@@ -6,7 +6,7 @@
 
 ## 在线版
 
-直接打开网页，无需安装Python。GRU在浏览器Web Worker中逐点计算，输入不发送到推理服务器。支持CSV/TSV、JSON/JSONL及兼容的FluxScope GRU权重，提供曲线游标、暂停/继续、速度、误差、导出和浏览器本地历史。
+直接打开网页，无需安装Python。GRU在浏览器Web Worker中逐点计算，输入不发送到推理服务器。支持 CSV/TSV、JSON/JSONL、平面 Parquet 及兼容的FluxScope GRU权重，提供曲线游标、暂停/继续、速度、误差、导出和浏览器本地历史。
 
 第一次打开可以点击「试用示例数据」，查看模拟原始数据或运行配套模型对照模拟真值，无需选文件。
 
@@ -62,3 +62,7 @@ app/models/web为本地应用；browser/site为在线版；config为空资源登
 软件源于已有Panasonic18650PF、LG HG2实验；本公开版不含这些实验数据。相关原始公开数据：[Panasonic](https://data.mendeley.com/datasets/wykht8y7tg/1)、[LG](https://data.mendeley.com/datasets/b5mj79w5w9/2)。演示回放不等于未知工况独立验证；数据使用遵循来源条款。
 
 [GitHub Pages限制](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)。
+
+### 开发静态浏览器版
+
+运行 `npm ci --prefix browser/parquet --ignore-scripts`、`npm run --prefix browser/parquet build`，再用本机 HTTP 服务打开 `site/`。Parquet 解析器与许可证由部署一并生成，解析在本机浏览器 Worker 中进行，不向第三方传文件。在线版面向平面表，单文件 128 MiB、最多 50 万行或 500 万单元格，并设解压上限；复杂类型或超限文件请预处理或用本地版。

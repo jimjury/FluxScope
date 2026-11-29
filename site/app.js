@@ -989,6 +989,7 @@ function registeredList(kind){
 }
 const queueCard={data:'importDataCard',model:'importModelCard'};
 const uploadInput={data:'importDataFile',model:'importWeightFile'};
+const filePicker={data:'pickDataFile',model:'pickModelFile'};
 const manifestFile=f=>/\.flux\.json$/i.test(f.name);
 function refreshImportFields(){
   const n=importQueues.data.length;
@@ -1018,6 +1019,7 @@ function refreshImportFields(){
 function renderImportQueue(kind){
   const list=$(kind+'Queue'),items=importQueues[kind];
   list.replaceChildren();
+  $(kind+'FileStatus').textContent=items.length?('已选 '+items.length+' 个文件'):'未选择任何文件';
   const labels=distinctLabels(items.map(item=>item.file.name));
   const prior=registeredList(kind);
   const warn=items.some((item,i)=>prior.some(entry=>sameName(entry.file,item.file))||
@@ -1036,7 +1038,7 @@ function renderImportQueue(kind){
       items.splice(i,1);
       $(uploadInput[kind]).value='';
       renderImportQueue(kind);
-      (list.querySelectorAll('button')[Math.min(i,items.length-1)]||$(uploadInput[kind])).focus();
+      (list.querySelectorAll('button')[Math.min(i,items.length-1)]||$(filePicker[kind])).focus();
     };
     row.append(label,remove);list.append(row);
   }
@@ -1052,6 +1054,7 @@ function bindImportQueues(){
   for(const kind of ['data','model']){
     const input=$(uploadInput[kind]);
     input.onchange=()=>queueFiles(kind,input.files);
+    $(filePicker[kind]).onclick=()=>{if(!S.importing)input.click();};
     // Reset the native selection so choosing the same disk file after dismissal or removal still fires change.
     input.addEventListener('click',()=>{if(!S.importing)input.value='';});
     const drop=kind==='data'?input.closest('.dropzone'):$(queueCard.model);
@@ -1583,12 +1586,12 @@ function bind(){
   const openImport=(card,id)=>{
     showTab('assets');$(card).scrollIntoView({block:'nearest'});$(id).focus({preventScroll:true});
   };
-  $('chooseLocalData').onclick=()=>{selectImportRole(S.view);openImport('importDataCard','importDataFile');};
+  $('chooseLocalData').onclick=()=>{selectImportRole(S.view);openImport('importDataCard','pickDataFile');};
   $('importRaw').onclick=()=>selectImportRole('raw');
   $('importProcessed').onclick=()=>selectImportRole('normalized');
   $('demoRun').onclick=guard(()=>demo('normalized'));
   $('demoRaw').onclick=guard(()=>demo('raw'));
-  $('chooseLocalModel').onclick=()=>openImport('importModelCard','importWeightFile');
+  $('chooseLocalModel').onclick=()=>openImport('importModelCard','pickModelFile');
   $('exitDemo').onclick=guard(exitDemo);
   $('clearBrowserResources').onclick=guard(async()=>{
     if(S.active||S.starting||S.importing)throw Error('请先完成当前操作。');

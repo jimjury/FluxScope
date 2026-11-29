@@ -18,6 +18,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build browser Parquet reader
+        run: |
+          npm ci --prefix browser/parquet --ignore-scripts --no-audit
+          npm run --prefix browser/parquet build
       - name: Validate browser JavaScript
         run: |
           node --check site/app.js

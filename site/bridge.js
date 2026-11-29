@@ -88,9 +88,24 @@
    if(!headers.length||new Set(headers).size!==headers.length)throw Error('表头为空或重复');
    return records.map((r,i)=>{if(r.length!==headers.length)throw Error('第'+(i+2)+'行列数与表头不一致');return Object.fromEntries(headers.map((h,j)=>[h,r[j].trim()]));});
  }
+ function parquetRows(blob){
+   return new Promise((resolve,reject)=>{
+     if(!blob)throw Error('找不到 Parquet 原文件，请重新选择。');
+     const worker=new Worker(new URL('parquet-worker.js',base),{type:'module'});
+     const done=(error,rows)=>{
+       clearTimeout(timer);worker.terminate();
+       if(error)reject(Error(error));else resolve(rows);
+     };
+     const timer=setTimeout(()=>done('读取 Parquet 超时，请分批或使用本地版。'),90000);
+     worker.onmessage=({data})=>done(data.error,data.rows);
+     worker.onerror=event=>{event.preventDefault();done('无法启动 Parquet 读取器，请刷新后重试。');};
+     try{worker.postMessage(blob);}catch(error){done(error.message);}
+   });
+ }
  async function table(path){
-   if(!/\.(csv|tsv|txt|json|jsonl|ndjson)$/i.test(path))throw Error('在线版支持CSV、TSV、JSON/JSONL；Excel/Parquet等请使用本地版');
-   const rows=parse(await asset(path),path);if(!rows.length)throw Error('数据为空');
+   if(!/\.(csv|tsv|txt|json|jsonl|ndjson|parquet)$/i.test(path))throw Error('在线版支持 CSV、TSV、JSON/JSONL、Parquet；Excel 等请使用本地版。');
+   const rows=/\.parquet$/i.test(path)?await parquetRows(uploads.get(path)?.blob):parse(await asset(path),path);
+   if(!rows.length)throw Error('数据为空');
    const invalid=rows.findIndex(row=>!row||typeof row!=='object'||Array.isArray(row));
    if(invalid>=0)throw Error('第'+(invalid+1)+'条数据不是有效的数据记录');
    return rows;
@@ -297,16 +312,16 @@
    download.onclick=()=>window.open('https://github.com/jimjury/FluxScope/archive/refs/heads/main.zip','_blank','noopener');
    document.body.classList.add('browser-edition');
    document.getElementById('importWeightFile').accept='.json';
-   document.getElementById('importDataFile').accept='.csv,.tsv,.txt,.json,.jsonl,.ndjson';
+   document.getElementById('importDataFile').accept='.csv,.tsv,.txt,.json,.jsonl,.ndjson,.parquet';
    for(const id of ['importPluginFile','pythonPath','deviceSelect','threads']){document.getElementById(id).disabled=true;document.getElementById(id).parentElement.hidden=true;}
    document.getElementById('scanEnvs').hidden=true;
    document.getElementById('probeBtn').hidden=true;
    document.getElementById('envSelect').parentElement.firstChild.textContent='运行位置';
    document.getElementById('inputKind').title='切换预览原始曲线或使用处理数据预测';
    document.getElementById('assetIntro').textContent='导入的资源保存在当前浏览器。下次可继续使用。';
-   document.getElementById('dataImportHelp').textContent='支持 CSV、TSV、JSON / JSONL。';
+   document.getElementById('dataImportHelp').textContent='支持 CSV、TSV、JSON / JSONL、Parquet。';
    document.getElementById('modelImportHelp').textContent='在线版从 .flux.json 读取兼容 GRU 模型。其他结构请用本地版。';
-   document.getElementById('importWeightFile').parentElement.firstChild.textContent='浏览器模型（.flux.json）';
+   document.getElementById('modelFileCaption').textContent='浏览器模型（.flux.json）';
    for(const id of ['importSheet','arrayKey','arrayColumns'])document.getElementById(id).parentElement.hidden=true;
    initialize().then(c=>{
      if(!c.weights.length){

@@ -6,6 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+import re
 from pathlib import Path
 import struct
 from threading import Thread
@@ -390,7 +391,7 @@ def file_pickers_and_raw_view(browser, port, errors):
     expect(page.locator('#chooseLocalModel')).to_be_hidden()
     page.locator('#chooseLocalData').click()
     with page.expect_file_chooser() as chooser:
-        page.locator('#importDataFile').click()
+        page.locator('#pickDataFile').click()
     assert chooser.value.element.get_attribute('id')=='importDataFile'
     cols=['speed','load','ambient','pressure','L5','L6','L7','L8','group']
     body=','.join(cols)+'\n0,-400,101,3,4,5,6,7,A\n10,,201,3,4,5,6,7,B\n20,400,301,3,4,5,6,7,C\n'
@@ -427,14 +428,14 @@ def file_pickers_and_raw_view(browser, port, errors):
     page.set_viewport_size({'width':1440,'height':850})
     page.locator('#chooseLocalModel').click()
     with page.expect_file_chooser() as chooser:
-        page.locator('#importWeightFile').click()
+        page.locator('#pickModelFile').click()
     assert chooser.value.element.get_attribute('id')=='importWeightFile'
     chooser.value.set_files(dict(name='wrong.pt',mimeType='application/octet-stream',buffer=b'not a browser model'))
     page.locator('#importModelBtn').click()
     expect(page.locator('#importModelResult')).to_contain_text('请选择 .flux.json')
     page.locator('#chooseLocalModel').click()
     with page.expect_file_chooser() as chooser:
-        page.locator('#importWeightFile').click()
+        page.locator('#pickModelFile').click()
     chooser.value.set_files(dict(name='test.flux.json',mimeType='application/json',buffer=json.dumps(fixture()).encode()))
     page.locator('#importModelBtn').click()
     expect(page.locator('#importModelResult')).to_contain_text('已登记')
@@ -457,7 +458,7 @@ def batch_import(browser, port, errors):
     expect(page.locator('#weightNote')).to_contain_text('尚未选择模型')
     page.locator('#chooseLocalData').click()
     with page.expect_file_chooser() as choose:
-        page.locator('#importDataFile').click()
+        page.locator('#pickDataFile').click()
     assert choose.value.is_multiple()
     csv_ok=b'speed,load,ambient,pressure\n1,2,3,4\n'
     choose.value.set_files([dict(name='first.csv',mimeType='text/csv',buffer=csv_ok),
@@ -475,7 +476,7 @@ def batch_import(browser, port, errors):
     expect(page.locator('#dataQueue li')).to_have_count(0)
     page.locator('#chooseLocalModel').click()
     with page.expect_file_chooser() as choose:
-        page.locator('#importWeightFile').click()
+        page.locator('#pickModelFile').click()
     assert choose.value.is_multiple()
     serialized=json.dumps(fixture()).encode()
     choose.value.set_files([dict(name='a.flux.json',mimeType='application/json',buffer=serialized),
@@ -525,18 +526,18 @@ def matching_file_metadata(browser, port, errors):
             os.utime(path,(1700000000,1700000000))
             page.locator('#chooseLocalData').click()
             with page.expect_file_chooser() as chooser:
-                page.locator('#importDataFile').click()
+                page.locator('#pickDataFile').click()
             chooser.value.set_files(path)
         page.locator('#importProcessed').click()
         with page.expect_file_chooser() as chooser:
-            page.locator('#importDataFile').click()
+            page.locator('#pickDataFile').click()
         chooser.value.set_files(Path(root)/'first'/'cycle.csv')
         expect(page.locator('#dataQueue li')).to_have_count(1)
         page.locator('#importDataBtn').click()
         expect(page.locator('#importDataResult')).to_contain_text('已登记 1 行')
         page.locator('#importRaw').click()
         with page.expect_file_chooser() as chooser:
-            page.locator('#importDataFile').click()
+            page.locator('#pickDataFile').click()
         expect(page.locator('#dataQueue li')).to_have_count(2)
         chooser.value.set_files(Path(root)/'first'/'cycle.csv')
         expect(page.locator('#dataSameName')).to_contain_text('发现同名')
@@ -611,7 +612,7 @@ def persisted_workspace(pw, port, errors):
         expect(page.locator('#importRaw')).to_have_attribute('aria-pressed','true')
         assert not seen
         with page.expect_file_chooser() as choose:
-            page.locator('#importDataFile').click()
+            page.locator('#pickDataFile').click()
         choose.value.set_files(dict(name='raw.csv',mimeType='text/csv',buffer=b'x\n21\n23\n'))
         page.locator('#importDataBtn').click()
         expect(page.locator('#importDataResult')).to_contain_text('已登记 2 行')
@@ -722,6 +723,74 @@ def refinement_design(browser, port, errors):
     page.close()
 
 
+def parquet_import(browser,port,errors):
+    page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True,reduced_motion='reduce')
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    requested=[];page.on('request',lambda req:requested.append(req.url))
+    url=f'http://127.0.0.1:{port}/'
+    page.goto(url)
+    page.locator('[data-tab=assets]').click()
+    for width in (1440,390):
+        page.set_viewport_size({'width':width,'height':900})
+        for container, caption in (('#importDataCard .dropzone','#dataFileCaption'),('#importModelCard .dropzone','#modelFileCaption')):
+            box=page.locator(container).bounding_box()
+            lbl=page.locator(caption).bounding_box()
+            btn=page.locator(container+' .picker-row button').bounding_box()
+            txt=page.locator(container+' .picker-row span').bounding_box()
+            assert abs((btn['x']+txt['x']+txt['width'])/2-(box['x']+box['width']/2))<1.5
+            assert abs(lbl['x']+lbl['width']/2-(box['x']+box['width']/2))<1.5
+    assert not any(x.endswith('/parquet-worker.js') for x in requested)
+    page.set_viewport_size({'width':1440,'height':900})
+    expect(page.locator('#importDataFile')).to_have_attribute('accept',re.compile(r'\.parquet'))
+    expect(page.locator('#dataImportHelp')).to_contain_text('Parquet')
+    fixture_path=Path(__file__).resolve().parent/'fixtures/flat-parquet.json'
+    blobs=json.loads(fixture_path.read_text())
+    def select_file(name):
+        return dict(name=name,mimeType='application/vnd.apache.parquet',buffer=base64.b64decode(blobs[name]))
+    page.locator('#importRaw').click()
+    with page.expect_file_chooser() as chooser:
+        page.locator('#pickDataFile').click()
+    chooser.value.set_files(select_file('raw-snappy.parquet'))
+    expect(page.locator('#dataFileStatus')).to_have_text('已选 1 个文件')
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 3 行')
+    page.get_by_role('button',name='查看原始曲线',exact=True).click()
+    expect(page.locator('#rawCharts canvas')).to_have_count(2)
+    page.wait_for_function("document.querySelector('#rawCanvas1')?._chart?.points.length===3")
+    assert page.locator('#rawCanvas1').evaluate('c=>c._chart.points.map(x=>x.features[0])')==[37.5,None,41.5]
+    page.locator('[data-tab=assets]').click()
+    page.locator('#importProcessed').click()
+    page.locator('#importDataFile').set_input_files([select_file('ready-zstd.parquet'),select_file('ready-gzip.parquet'),
+        dict(name='broken.parquet',mimeType='application/vnd.apache.parquet',buffer=b'invalid parquet')])
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 2 个文件，1 个未登记')
+    expect(page.locator('#importDataResult')).to_contain_text('无法读取 Parquet')
+    upload(page,'#importWeightFile','parquet-test.flux.json',json.dumps(fixture(['obs'],[dict(id='ref',label='Ref')],[33])),'application/json')
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('已登记')
+    page.get_by_role('button',name='前往预测').click()
+    page.locator('#dataSelect').select_option(label='ready-zstd.parquet')
+    page.locator('#trustedModel').check()
+    page.locator('#speedRange').fill('6')
+    page.locator('#startBtn').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    expect(page.locator('#lcdValue')).to_have_text('33')
+    expect(page.locator('#truthValue')).to_have_text('40')
+    page.locator('#openResults').click()
+    with page.expect_download() as item:
+        page.locator('#downloadCsv').click()
+    rows=list(csv.DictReader(io.StringIO(item.value.path().read_text(encoding='utf-8-sig'))))
+    assert [float(r['input.1.obs']) for r in rows]==[0,21.25,39.75]
+    page.reload()
+    expect(page.locator('#dataSelect option:checked')).to_have_text('ready-zstd.parquet')
+    page.locator('#inputKind').select_option('raw')
+    expect(page.locator('#rawStatus')).to_contain_text('raw-snappy.parquet')
+    expect(page.locator('#rawCharts canvas')).to_have_count(2)
+    assert any(x.endswith('/parquet-worker.js') for x in requested)
+    assert all(x.startswith(url) for x in requested)
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -820,6 +889,7 @@ def main():
         matching_file_metadata(browser, server.server_port, errors)
         online_demo(browser, server.server_port, errors)
         refinement_design(browser, server.server_port, errors)
+        parquet_import(browser, server.server_port, errors)
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
         chart_detail(browser, server.server_port, errors)

@@ -10,3 +10,7 @@ config/settings.json
 .env
 .env.*
 *.log
+
+node_modules
+/site/parquet-worker.js
+/site/parquet-licenses.txt
