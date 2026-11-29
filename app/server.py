@@ -8,6 +8,7 @@ import socket
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -19,6 +20,16 @@ TOKEN = secrets.token_urlsafe(32)
 LOCK = threading.RLock()
 JOBS = {}
 STARTED = time.time()
+
+
+def inspect_file(body, out):
+    write_json(out / 'request.json', body)
+    p = subprocess.run([executable(body.get('python')), '-B', str(ROOT / 'app/worker.py'), str(out / 'request.json'), '--preview'],
+                       cwd=str(ROOT), env=child_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, **subprocess_options())
+    if p.returncode:
+        error = read_json(out / 'failure.json', {})
+        raise ValueError(error.get('error') or p.stderr.decode('utf-8', errors='replace')[-4000:])
+    return read_json(out / 'preview.json')
 
 
 def envs():
@@ -262,16 +273,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(json.loads(p.stdout.decode('utf-8').strip().splitlines()[-1]))
             if parsed.path == '/api/preview':
                 local(body['data_path'])
+                if body.get('chart_preview') is True:
+                    # Browsing values does not leave another copy of the data in the run archive.
+                    with tempfile.TemporaryDirectory(prefix='fluxscope-preview-') as directory:
+                        return self.send_json(inspect_file(body, Path(directory)))
                 out = ROOT / 'runs' / ('INSPECT_' + uid())
                 out.mkdir(parents=True)
-                write_json(out / 'request.json', body)
                 snapshot(out / 'snapshot')
-                p = subprocess.run([executable(body.get('python')), '-B', str(ROOT / 'app/worker.py'), str(out / 'request.json'), '--preview'],
-                                   cwd=str(ROOT), env=child_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, **subprocess_options())
-                if p.returncode:
-                    error = read_json(out / 'failure.json', {})
-                    raise ValueError(error.get('error') or p.stderr.decode('utf-8', errors='replace')[-4000:])
-                return self.send_json(read_json(out / 'preview.json'))
+                return self.send_json(inspect_file(body, out))
             if parsed.path == '/api/start':
                 return self.send_json(start_run(body))
             if parsed.path == '/api/delete-run':

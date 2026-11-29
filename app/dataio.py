@@ -121,6 +121,23 @@ def _times(series, column):
     return values
 
 
+def chart_preview(path, options=None):
+    """Numerical file values only, before model mapping/scaling; keep source row positions."""
+    import numpy as np
+
+    frame = load_table(path, options)
+    # Bound the response rather than the file. All columns remain discoverable.
+    limit = min(len(frame), 2000, max(1, 120_000 // len(frame.columns)))
+    columns, values = [], []
+    for col in frame.columns:
+        series = _numeric(frame[col])
+        if not np.isfinite(series).any():
+            continue
+        columns.append(col)
+        values.append([float(v) if np.isfinite(v) else None for v in series[:limit]])
+    return {'rows': len(frame), 'shown': limit, 'columns': columns, 'values': values}
+
+
 def preview(path, options=None):
     import numpy as np
     f = load_table(path, options)

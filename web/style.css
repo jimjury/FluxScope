@@ -333,3 +333,28 @@ canvas.select-zoom{cursor:crosshair;touch-action:none}
  .chart-card .series-key .legend:before{width:8px}
  .chart-card .series-key .legend:after{font-size:10px}
 }
+
+/* Files are chosen explicitly, not through catalog filters. */
+.config-panel .file-shortcut{justify-self:stretch;width:100%;margin:5px 0 0;font-size:11px;padding:6px 7px}
+.config-panel #inputKind{padding-right:16px}
+.raw-page-head,.raw-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.raw-page-head .page-intro{margin:6px 0 14px;overflow-wrap:anywhere}
+.raw-tools{padding:6px 0 14px}
+.raw-tools input{width:min(260px,100%)}
+.raw-tools [role=group]{display:flex;align-items:center;gap:8px}
+.compact-studio .raw-charts{padding:0 0 16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px}
+.compact-studio .raw-charts .feature-chart{padding:10px}
+.compact-studio .raw-charts .feature-chart canvas{height:155px}
+.compact-studio .raw-charts .signal-detail{margin:0}
+@media(min-width:951px){
+ .compact-studio .config-panel{overflow:auto}
+ .compact-studio.no-transport .page:not(#studioPage){height:calc(100dvh - 49px)}
+}
+@media(max-width:950px){
+ body.no-transport main{padding-bottom:0}
+ .config-panel .file-shortcut{align-self:end}
+}
+@media(max-width:650px){
+ .compact-studio nav{flex-wrap:wrap}
+ .compact-studio .raw-charts .feature-chart canvas{height:135px}
+}

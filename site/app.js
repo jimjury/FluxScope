@@ -96,9 +96,17 @@ function options(el, rows, value, blank) {
   if(value!=null && [...el.options].some(x=>x.value===String(value)))el.value=String(value);
 }
 function showTab(tab) {
-  for(const name of ['studio','assets','history','guide'])$(name+'Page').classList.toggle('hidden',name!==tab);
-  document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
-  $('pageTitle').textContent={studio:'推理观测台',assets:'资源与扩展',history:'运行档案',guide:'使用指南'}[tab];
+  S.tab=tab;
+  for(const name of ['studio','raw','assets','history','guide'])$(name+'Page').classList.toggle('hidden',name!==tab);
+  document.querySelectorAll('.nav').forEach(b=>{
+    const active=b.dataset.tab===tab;
+    b.classList.toggle('active',active);
+    if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  });
+  $('transport').classList.toggle('hidden',tab!=='studio');
+  document.body.classList.toggle('no-transport',tab!=='studio');
+  $('pageTitle').textContent={studio:'推理观测台',raw:'原始数值',assets:'资源与扩展',history:'运行档案',guide:'使用指南'}[tab];
+  if(tab==='raw')guard(loadRawCharts)();
   if(tab==='history')guard(loadHistory)();
   if(tab==='assets')renderLibrary();
   if(tab==='studio')scheduleDraw();
@@ -121,11 +129,13 @@ function syncSelection(origin='group', preferred){
     }
   }
   if(origin==='collection')group=preferred;
-  options($('collectionSelect'),groups.map(x=>({id:x,name:x})),group);
+  options($('collectionSelect'),groups.map(x=>({id:x,name:x})),group,groups.length?undefined:'尚未登记模型与权重');
+  $('collectionSelect').disabled=!groups.length;
   group=$('collectionSelect').value;
   const groupWeights=all.filter(w=>w.collection===group);
   const supported=S.catalog.models.filter(m=>groupWeights.some(w=>w.model_id===m.id));
-  options($('modelSelect'),supported.map(m=>({...m,name:m.name||m.architecture})),origin==='model'?preferred:mid);
+  options($('modelSelect'),supported.map(m=>({...m,name:m.name||m.architecture})),origin==='model'?preferred:mid,supported.length?undefined:'请先选择本地模型');
+  $('modelSelect').disabled=!supported.length;
   mid=$('modelSelect').value;
   const rows=groupWeights.filter(w=>w.model_id===mid);
   if(origin==='weight')wid=preferred;
@@ -137,7 +147,8 @@ function syncSelection(origin='group', preferred){
     if(chosen&&chosen.dataset!=='custom'){
       $('datasetGroup').value=chosen.dataset;
       const ds=S.catalog.datasets.filter(x=>x.dataset===chosen.dataset&&x.kind===$('inputKind').value);
-      options($('dataSelect'),ds,ds.find(x=>x.temperature===chosen.temperature&&x.condition===chosen.condition)?.id);
+      options($('dataSelect'),ds,ds.find(x=>x.temperature===chosen.temperature&&x.condition===chosen.condition)?.id,ds.length?undefined:'没有匹配的序列');
+      $('dataSelect').disabled=!ds.length;
       d=selectedData();
     }
   }
@@ -149,7 +160,7 @@ function syncSelection(origin='group', preferred){
   const w=selectedWeight(),m=selectedModel();
   $('weightSelect').disabled=!rows.length;
   $('weightNote').hidden=!!w&&!w.imported&&!m?.imported;
-  $('weightNote').innerHTML=!w?'此分组没有对应数据的权重，请选择其他分组。':
+  $('weightNote').innerHTML=!w?(!all.length?'还没有模型。点击「选择本地模型 / 权重…」添加。':'此分组没有对应数据的权重，请选择其他分组。'):
     (w.imported||m.imported?'<label class="trusted-box"><input id="trustedModel" type="checkbox">信任此模型 / 适配器</label>':'');
   if(d){
     $('dataNote').textContent=(d.rows||0)+' 行';
@@ -168,6 +179,7 @@ function syncSelection(origin='group', preferred){
   }
   S.selectionKey=key;
   buildMappings();
+  if(S.tab==='raw')guard(loadRawCharts)();
 }
 function renderModels(preferred){
   syncSelection(preferred?'preferredModel':'group',preferred);
@@ -177,13 +189,15 @@ function renderWeights(preferred){syncSelection(preferred?'weight':'group',prefe
 function weightChanged(chooseData=true){syncSelection(chooseData?'weight':'group',$('weightSelect').value);}
 function refreshDatasetGroups(preferred){
   const rows=[...new Map(S.catalog.datasets.map(d=>[d.dataset,{id:d.dataset,name:d.dataset==='custom'?'用户数据':d.dataset_name||d.dataset}])).values()];
-  options($('datasetGroup'),rows,preferred??$('datasetGroup').value,'请选择数据集');
+  options($('datasetGroup'),rows,preferred??$('datasetGroup').value,rows.length?'请选择数据集':'尚未登记数据文件');
   if(!$('datasetGroup').value&&rows.length)$('datasetGroup').value=rows[0].id;
+  $('datasetGroup').disabled=!rows.length;
 }
 function renderDatasets(preferred){
   const old=selectedData();
   const rows=S.catalog.datasets.filter(d=>d.dataset===$('datasetGroup').value&&d.kind===$('inputKind').value);
-  options($('dataSelect'),rows,preferred||rows.find(d=>d.temperature===old?.temperature&&d.condition===old?.condition)?.id);
+  options($('dataSelect'),rows,preferred||rows.find(d=>d.id===old?.id)?.id||rows.find(d=>d.temperature===old?.temperature&&d.condition===old?.condition)?.id,rows.length?undefined:'请选择本地数据文件');
+  $('dataSelect').disabled=!rows.length;
   syncSelection('data');
 }
 function dataChanged(){syncSelection('data');}
@@ -277,7 +291,56 @@ function updateScoreNote(){
     '已绑定 '+targets+' 个真值'+(warmup?' · 前 '+warmup+' 点不计分':' · 从首点评分');
 }
 function describeSignals(kind){
-  S.signalValueNote=kind==='normalized'?'显示文件中的已归一化值':'显示映射后、缩放前的输入值';
+  S.signalValueNote=kind==='normalized'?'显示文件中的处理数值，不再归一化':'显示映射后、缩放前的输入值';
+}
+async function loadRawCharts(){
+  const d=selectedData(),key=d?JSON.stringify([d.id,d.path,d.format,python()]):null;
+  const status=$('rawStatus');
+  if(S.raw?.key===key&&(S.raw.loading||S.raw.data)){
+    if(S.raw.data)renderRawCharts();
+    return;
+  }
+  const state={key,page:0,loading:!!d,data:null,visible:[]};
+  S.raw=state;$('rawSearch').value='';$('rawCharts').replaceChildren();$('rawTools').classList.add('hidden');
+  if(!d){
+    status.textContent='请先从左侧选择本地数据文件，或从已登记的测试序列中选择。';
+    return;
+  }
+  status.textContent='正在读取 '+d.name+'…';
+  try{
+    state.data=await api('/api/preview',{python:python(),data_path:d.path,format:d.format||{},chart_preview:true});
+    state.source=d.name;
+    state.note=d.kind==='normalized'?'处理数值 · 文件中的值，未再次归一化':'原始数值 · 文件中的值，未经模型缩放';
+    if(S.raw===state&&S.tab==='raw')renderRawCharts();
+  }catch(error){
+    if(S.raw===state)status.textContent='预览失败：'+error.message+'。可重新选择测试序列，或切回本页重试。';
+  }finally{state.loading=false;}
+}
+function renderRawCharts(){
+  const state=S.raw,{columns,rows,shown,values}=state.data;
+  const query=$('rawSearch').value.trim().normalize('NFKC').toLowerCase();
+  const matching=columns.map((name,i)=>({name,i})).filter(c=>c.name.normalize('NFKC').toLowerCase().includes(query));
+  const pages=Math.max(1,Math.ceil(matching.length/SIGNAL_PAGE_SIZE));
+  state.page=Math.max(0,Math.min(state.page,pages-1));
+  state.visible=matching.slice(state.page*SIGNAL_PAGE_SIZE,(state.page+1)*SIGNAL_PAGE_SIZE).map(c=>({...c,points:values[c.i].map((v,row)=>({row,features:[v]}))}));
+  $('rawTools').classList.toggle('hidden',columns.length<=SIGNAL_PAGE_SIZE);
+  $('rawPrev').disabled=state.page===0;$('rawNext').disabled=state.page===pages-1;
+  $('rawPageCount').textContent=(state.page+1)+' / '+pages+' 页';
+  $('rawStatus').textContent=state.source+' · '+state.note+' · '+(shown<rows?'前 '+shown+' / '+rows:rows)+' 行 · '+columns.length+' 个数值列'+
+    (!columns.length?' · 没有可绘制的数值列':!matching.length?' · 无匹配列':' · 只预览，不运行模型');
+  const grid=$('rawCharts');grid.replaceChildren();
+  for(const {name,i,points} of state.visible){
+    const card=document.createElement('article');card.className='card feature-chart';
+    const header=document.createElement('header'),label=document.createElement('span');label.textContent=name;label.title=name;
+    const detail=document.createElement('button');detail.type='button';detail.className='secondary signal-detail';detail.textContent='放大';
+    detail.setAttribute('aria-label','放大 '+name);detail.disabled=!points.some(p=>Number.isFinite(p.features[0]));
+    detail.onclick=()=>openSignalDetail({i:0,exportIndex:i,raw:true},name,points,state.note+(shown<rows?' · 文件前 '+shown+' 行':''));
+    const canvas=document.createElement('canvas');canvas.id='rawCanvas'+i;canvas.setAttribute('aria-label',name);
+    header.append(label,detail);card.append(header,canvas);
+    if(detail.disabled){const note=document.createElement('p');note.className='muted';note.textContent='当前预览范围内没有有效值';card.append(note);}
+    grid.append(card);
+  }
+  scheduleDraw();
 }
 function buildFeatureCharts(features) {
   const normalized=features.map(f=>typeof f==='string'?{name:f,column:f}:f);
@@ -493,10 +556,10 @@ function savePlot(id,o,signal=null){
       sample(12,split-5,colors.forecast,[],'预测 · '+o.label);
       sample(split,w-12,colors.truth,[5,4],'真值 · '+o.label);
     }else sample(12,w-12,colors.forecast,[],'预测 · '+o.label+'（无真值）');
-  }else ctx.fillText(S.signalValueNote||'',12,39,w-24);
+  }else ctx.fillText(signal.note||S.signalValueNote||'',12,39,w-24);
   if(p)ctx.fillText(o?pointDetails(p,o):axisReadout(p)+' · 数值 '+displayNum(p.features?.[signal.feature.i]),12,58,w-24);
   ctx.drawImage(source,0,50+extra,source.width/ratio,source.height/ratio);
-  const a=document.createElement('a');a.download='FluxScope_'+(S.run||'chart')+'_'+(o?o.id:'input_'+(signal.feature.i+1))+(o&&S.overviewZoom?.range?'_zoom':'')+'.png';
+  const a=document.createElement('a');a.download='FluxScope_'+(signal?.feature.raw?'preview':S.run||'chart')+'_'+(o?o.id:'input_'+((signal.feature.exportIndex??signal.feature.i)+1))+(o&&S.overviewZoom?.range?'_zoom':'')+'.png';
   a.href=c.toDataURL('image/png');a.click();toast('曲线已下载');
 }
 function pointError(point,o){
@@ -559,7 +622,10 @@ function setStatus(status) {
 function lockControls(locked) {
   document.querySelectorAll('.config-panel select,.config-panel input,.config-panel button,#advancedBody select,#advancedBody input,#advancedBody button').forEach(el=>el.disabled=locked);
   $('startBtn').disabled=locked;$('stopBtn').disabled=!locked;$('pauseBtn').disabled=!locked;
-  if(!locked){$('scalerSelect').disabled=$('inputKind').value==='normalized';$('startBtn').disabled=!!mappingError();}
+  if(!locked){
+    for(const id of ['collectionSelect','modelSelect','weightSelect','datasetGroup','dataSelect'])$(id).disabled=![...$(id).options].some(o=>o.value);
+    $('scalerSelect').disabled=$('inputKind').value==='normalized';$('startBtn').disabled=!!mappingError();
+  }
 }
 async function start() {
   const body=requestBody();
@@ -705,7 +771,7 @@ async function upload(file){
   const value=await response.json();if(!response.ok)throw new Error(value.error);return value;
 }
 async function importData(){
-  const btn=$('importDataBtn');btn.disabled=true;$('importDataResult').textContent='正在上传并检查…';
+  const btn=$('importDataBtn'),status=$('importDataResult');btn.disabled=true;status.classList.remove('error-text');status.textContent='正在读取文件并检查…';
   try{
     const f=await upload($('importDataFile').files[0]);
     const format={sheet:$('importSheet').value,array_key:$('arrayKey').value,array_columns:$('arrayColumns').value};
@@ -715,8 +781,8 @@ async function importData(){
     const flagged=Object.entries(p.numeric??{}).filter(([,v])=>v.missing_rows>0).map(([k,v])=>k+'（'+v.missing_rows+' 条）');
     const warning=flagged.length?' 检测到空白或非数值：'+flagged.join('、')+'。推理前会检查所选列。':'';
     $('importDataResult').textContent='已登记 '+p.rows+' 行；列：'+p.columns.join(' / ')+'。'+warning;
-    toast(flagged.length?'数据已导入，部分列有空白或非数值，请查看导入提示。':'数据已导入，可在左侧设置列映射。');
-  }finally{btn.disabled=false;}
+    toast(flagged.length?'数据已导入，部分列有空白或非数值，请查看导入提示。':'数据已导入，可在左侧设置列映射或查看原始数值。');
+  }catch(error){status.textContent=error.message;status.classList.add('error-text');throw error;}finally{btn.disabled=false;}
 }
 function addOutput(){
   const row=document.createElement('div');row.className='output-row';
@@ -735,9 +801,10 @@ function modelOutputs(){
   return rows;
 }
 async function importModel(){
-  const btn=$('importModelBtn');btn.disabled=true;$('importModelResult').textContent='正在上传模型资源…';
+  const btn=$('importModelBtn'),status=$('importModelResult');btn.disabled=true;status.classList.remove('error-text');status.textContent='正在读取模型文件…';
   try{
     const file=$('importWeightFile').files[0],fromManifest=/\.flux\.json$/i.test(file?.name||'');
+    if(S.browserEdition&&file&&!/\.json$/i.test(file.name))throw new Error('在线版请选择 .flux.json。使用原始权重或 ONNX 时请启动本地版。');
     const outputs=fromManifest?[]:modelOutputs();
     const w=await upload(file);
     const plugin=$('importPluginFile').files[0]?await upload($('importPluginFile').files[0]):null;
@@ -748,7 +815,7 @@ async function importModel(){
       output_name:$('importOutputName').value.trim(),output_factor:Number($('importOutputFactor').value),output_unit:$('importOutputUnit').value,warmup:Number($('importWarmup').value),...(outputs.length&&!existing?{outputs}:{})});
     S.catalog=await api('/api/catalog');renderModels(result.model.id);renderCollections('用户导入');renderWeights(result.weight.id);renderLibrary();
     $('importModelResult').textContent='已登记 '+result.model.name+'。首次运行前需确认信任导入文件。';toast('模型和权重已加入资源库。');
-  }finally{btn.disabled=false;}
+  }catch(error){status.textContent=error.message;status.classList.add('error-text');throw error;}finally{btn.disabled=false;}
 }
 function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompare=false,axis=dataAxis(),config={}){
   if(!canvas||!canvas.clientWidth)return;
@@ -971,11 +1038,11 @@ function bindPlotZoom(canvas,prefix,getView,clear){
     if(e.key==='Escape'&&getView().selecting){getView().selecting=false;end();scheduleDraw();}
   });
 }
-function openSignalDetail(feature,title){
-  const base=visiblePoints().slice();
-  S.signalDetail={feature,title,base,range:null,back:[],selecting:false,cursor:null,pinned:false};
+function openSignalDetail(feature,title,points=visiblePoints(),note=S.signalValueNote||''){
+  S.signalDetail={feature,title,note,base:points.slice(),range:null,back:[],selecting:false,cursor:null,pinned:false};
   $('signalDetailTitle').textContent=title;
-  $('signalDetailInfo').textContent=S.signalValueNote||'';
+  $('signalDetailInfo').textContent=note;
+  $('detailFull').textContent=feature.raw?'完整预览范围':'全部样本';
   $('signalDialog').showModal();scheduleDraw();
 }
 function bindDetailInspector(){
@@ -990,7 +1057,8 @@ function bindDetailInspector(){
   $('saveSignalPlot').onclick=()=>{if(S.signalDetail)savePlot(detail.id,null,S.signalDetail);};
   $('detailFull').onclick=()=>{
     const v=S.signalDetail;if(!v)return;
-    v.base=S.points.slice();v.range=null;v.back=[];v.selecting=false;v.cursor=null;v.pinned=false;scheduleDraw();
+    if(!v.feature.raw)v.base=S.points.slice();
+    v.range=null;v.back=[];v.selecting=false;v.cursor=null;v.pinned=false;scheduleDraw();
   };
   detail.onpointermove=e=>{
     const v=S.signalDetail;if(!v||v.pinned||v.selecting)return;
@@ -1037,6 +1105,9 @@ function bindDetailInspector(){
 function draw(){
   const css=getComputedStyle(document.documentElement),accent=css.getPropertyValue('--accent').trim(),orange=css.getPropertyValue('--orange').trim(),pts=visiblePoints();
   const axis=dataAxis();
+  if(S.tab==='raw')for(const {i,points} of S.raw?.visible||[]){
+    drawCanvas($('rawCanvas'+i),points,[{value:p=>p.features[0],color:accent}],true,'',false,axis,{axes:true,key:'raw:'+i});
+  }
   $('inputSignalNote').textContent=S.signalValueNote||'';
   const trace=(o,canvas)=>{
     const {unit:u,factor}=presentation(o),colors=seriesColors(css,o);
@@ -1071,7 +1142,7 @@ function draw(){
     updateZoomControls('detailZoom',v,subset);
     $('saveSignalPlot').disabled=!subset.length;
     const p=pointAtRow(subset,v.cursor)||subset[subset.length-1];
-    $('signalDetailValues').textContent=p?(v.cursor===null?'最新 · ':'')+axisReadout(p)+' · 数值 '+displayNum(p.features?.[i])+' · 样本 #'+(p.row+1):'暂无回放数据';
+    $('signalDetailValues').textContent=p?(v.cursor===null?(v.feature.raw?'末点 · ':'最新 · '):'')+axisReadout(p)+' · 数值 '+displayNum(p.features?.[i]):'暂无数据';
   }
 }
 function scheduleDraw(){if(!S.frame){S.frame=true;requestAnimationFrame(()=>{S.frame=false;draw();});}}
@@ -1106,11 +1177,27 @@ function bind(){
   document.querySelectorAll('.section-label').forEach(el=>{if(el.textContent.includes('03 /'))el.remove();});
   document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
   $('goImport').onclick=()=>showTab('assets');
+  const chooseFile=(card,id)=>{
+    showTab('assets');
+    const file=$(id);
+    $(card).scrollIntoView({block:'nearest'});
+    file.focus({preventScroll:true});
+    file.click(); // Synchronous click retains the navigation button's user activation.
+  };
+  $('chooseLocalData').onclick=()=>{
+    $('importDataKind').value=$('inputKind').value;
+    chooseFile('importDataCard','importDataFile');
+  };
+  $('chooseLocalModel').onclick=()=>chooseFile('importModelCard','importWeightFile');
+  $('returnStudio').onclick=()=>{showTab('studio');document.querySelector('[data-tab=studio]').focus();};
+  $('rawSearch').oninput=()=>{if(S.raw?.data){S.raw.page=0;renderRawCharts();}};
+  $('rawPrev').onclick=()=>{if(S.raw?.data){S.raw.page--;renderRawCharts();}};
+  $('rawNext').onclick=()=>{if(S.raw?.data){S.raw.page++;renderRawCharts();}};
   $('modelSelect').onchange=()=>{syncSelection('model',$('modelSelect').value);};
   $('collectionSelect').onchange=()=>syncSelection('collection',$('collectionSelect').value);
   $('weightSelect').onchange=()=>weightChanged();
   $('datasetGroup').onchange=()=>renderDatasets();
-  $('inputKind').onchange=()=>renderDatasets();
+  $('inputKind').onchange=()=>{renderDatasets();if($('inputKind').value==='raw'&&S.tab==='studio')showTab('raw');};
   $('dataSelect').onchange=()=>dataChanged();
   $('warmup').oninput=updateScoreNote;
   $('targetDisplay').onchange=()=>{

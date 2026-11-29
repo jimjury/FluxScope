@@ -355,6 +355,77 @@ def chart_detail(browser, port, errors):
     page.close()
 
 
+def file_pickers_and_raw_view(browser, port, errors):
+    page = browser.new_page(viewport={'width':1440,'height':850},accept_downloads=True)
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    expect(page.locator('#weightNote')).to_contain_text('还没有模型')
+    expect(page.locator('#dataSelect')).to_be_disabled()
+    expect(page.locator('#inputKind option[value="normalized"]')).to_have_text('处理数值')
+    expect(page.locator('#transport')).to_be_visible()
+    for tab in ('assets','history','guide','raw'):
+        page.locator(f'[data-tab="{tab}"]').click()
+        expect(page.locator('#transport')).to_be_hidden()
+    expect(page.locator('#rawStatus')).to_contain_text('选择本地数据文件')
+    with page.expect_file_chooser() as chooser:
+        page.locator('#chooseLocalData').click()
+    assert chooser.value.element.get_attribute('id')=='importDataFile'
+    cols=['speed','load','ambient','pressure','L5','L6','L7','L8','group']
+    body=','.join(cols)+'\n0,-400,101,3,4,5,6,7,A\n10,,201,3,4,5,6,7,B\n20,400,301,3,4,5,6,7,C\n'
+    chooser.value.set_files(dict(name='本地原始.csv',mimeType='text/csv',buffer=body.encode()))
+    assert page.locator('#importDataFile').evaluate('el=>el.files[0].name')=='本地原始.csv'
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 3 行')
+    expect(page.locator('#dataSelect option:checked')).to_have_text('本地原始.csv')
+    page.locator('[data-tab="raw"]').click()
+    expect(page.locator('#rawStatus')).to_contain_text('8 个数值列')
+    expect(page.locator('#rawCharts canvas')).to_have_count(6)
+    page.wait_for_function("document.getElementById('rawCanvas1')._chart?.points.length === 3")
+    assert page.locator('#rawCanvas1').evaluate('c => c._chart.points.map(p=>p.features[0])') == [-400,None,400]
+    page.locator('#rawNext').click()
+    expect(page.locator('#rawCharts canvas')).to_have_count(2)
+    page.locator('#rawSearch').fill('pressure')
+    expect(page.locator('#rawCharts canvas')).to_have_count(1)
+    page.get_by_role('button',name='放大 pressure',exact=True).click()
+    expect(page.locator('#signalDetailValues')).to_contain_text('数值 3')
+    page.locator('#detailZoomIn').click()
+    page.wait_for_function("document.getElementById('signalDetailCanvas')._chart?.points.length === 2")
+    page.locator('#detailFull').click()
+    page.wait_for_function("document.getElementById('signalDetailCanvas')._chart?.points.length === 3")
+    with page.expect_download() as preview:
+        page.locator('#saveSignalPlot').click()
+    assert preview.value.suggested_filename=='FluxScope_preview_input_4.png'
+    page.locator('#closeSignalDialog').click()
+    page.set_viewport_size({'width':390,'height':844})
+    page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
+    expect(page.locator('#transport')).to_be_hidden()
+    expect(page.locator('#rawCharts canvas')).to_have_count(1)
+    page.locator('#returnStudio').click()
+    expect(page.locator('#transport')).to_be_visible()
+    page.set_viewport_size({'width':1440,'height':850})
+    with page.expect_file_chooser() as chooser:
+        page.locator('#chooseLocalModel').click()
+    assert chooser.value.element.get_attribute('id')=='importWeightFile'
+    chooser.value.set_files(dict(name='wrong.pt',mimeType='application/octet-stream',buffer=b'not a browser model'))
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('请选择 .flux.json')
+    with page.expect_file_chooser() as chooser:
+        page.locator('#chooseLocalModel').click()
+    chooser.value.set_files(dict(name='test.flux.json',mimeType='application/json',buffer=json.dumps(fixture()).encode()))
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('已登记')
+    page.locator('[data-tab="studio"]').click()
+    page.locator('#inputKind').select_option('normalized')
+    expect(page.locator('#startBtn')).to_be_disabled()
+    page.locator('#inputKind').select_option('raw')
+    expect(page.locator('#rawPage')).to_be_visible()
+    expect(page.locator('#transport')).to_be_hidden()
+    expect(page.locator('#rawCharts canvas')).to_have_count(1)
+    page.locator('#rawSearch').fill('')
+    expect(page.locator('#rawCharts canvas')).to_have_count(6)
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -448,6 +519,7 @@ def main():
             page.set_viewport_size({'width':w,'height':900})
             page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
             assert page.locator('#targetCanvas0').bounding_box()['width']>100
+        file_pickers_and_raw_view(browser, server.server_port, errors)
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
         chart_detail(browser, server.server_port, errors)

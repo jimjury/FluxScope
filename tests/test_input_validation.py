@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from app.dataio import prepare, preview
+from app.dataio import chart_preview, prepare, preview
 from app.worker import run
 
 
@@ -17,6 +17,15 @@ class InputValidation(unittest.TestCase):
         context = patch('app.storage.ROOT', self.directory)
         context.start()
         self.addCleanup(context.stop)
+
+    def test_chart_preview_preserves_file_values_and_bounds_rows(self):
+        entry = self.directory / 'raw.csv'
+        entry.write_text('load,speed,group\n0,-30,A\n,120,B\n12,250,C\n' + '0,91,C\n' * 2000, encoding='utf-8')
+        graph = chart_preview(entry)
+        self.assertEqual((graph['rows'], graph['shown'], graph['columns']), (2003, 2000, ['load', 'speed']))
+        self.assertEqual(graph['values'][0][:4], [0, None, 12, 0])
+        self.assertEqual(graph['values'][1][:3], [-30, 120, 250])
+        self.assertEqual(len(graph['values'][0]), 2000)
 
     def test_blank_and_zero_in_csv(self):
         entry = self.directory / 'rows.csv'

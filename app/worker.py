@@ -226,9 +226,10 @@ if __name__ == '__main__':
     request_path = Path(sys.argv[1])
     try:
         if len(sys.argv) > 2 and sys.argv[2] == '--preview':
-            from app.dataio import preview
+            from app.dataio import chart_preview, preview
             req = read_json(request_path)
-            write_json(request_path.parent / 'preview.json', preview(local(req['data_path']), req.get('format')))
+            inspect = chart_preview if req.get('chart_preview') is True else preview
+            write_json(request_path.parent / 'preview.json', inspect(local(req['data_path']), req.get('format')))
         else:
             run(request_path)
     except Exception as exc:

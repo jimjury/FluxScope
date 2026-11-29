@@ -42,7 +42,7 @@
      if(!keys.length||keys.some(k=>!Array.isArray(v[k])||v[k].length!==n))throw Error('JSON列必须是等长数组');
      return Array.from({length:n},(_,i)=>Object.fromEntries(keys.map(k=>[k,v[k][i]])));
    }
-   const delimiter=name.endsWith('.tsv')?'\t':(text.split(/\r?\n/,1)[0].includes(';')?';':',');
+   const delimiter=/\.tsv$/i.test(name)?'\t':(text.split(/\r?\n/,1)[0].includes(';')?';':',');
    const records=[];let row=[],cell='',quoted=false;
    for(let i=0;i<text.length;i++){
      const c=text[i];
@@ -95,6 +95,20 @@
      const rows=await table(body.data_path),keys=new Set(),numeric=Object.create(null);
      for(const row of rows)for(const key of Object.keys(row))keys.add(key);
      const columns=[...keys];
+     if(body.chart_preview===true){
+       const shown=Math.min(rows.length,2000,Math.max(1,Math.floor(120000/Math.max(1,columns.length))));
+       const names=[],values=[];
+       for(const c of columns){
+         const series=[];let numeric=false;
+         for(let i=0;i<rows.length;i++){
+           const v=numericCell(Object.hasOwn(rows[i],c)?rows[i][c]:undefined),finite=Number.isFinite(v);
+           numeric ||= finite;
+           if(i<shown)series.push(finite?v:null);
+         }
+         if(numeric){names.push(c);values.push(series);}
+       }
+       return json({rows:rows.length,shown,columns:names,values});
+     }
      for(const c of columns){const a=rows.map(r=>r[c]).map(numericCell).filter(Number.isFinite);
        numeric[c]={numeric_rows:a.length,missing_rows:rows.length-a.length,min:a.length?a.reduce((x,y)=>Math.min(x,y),Infinity):null,max:a.length?a.reduce((x,y)=>Math.max(x,y),-Infinity):null};}
      return json({rows:rows.length,columns,sample:rows.slice(0,6),numeric});
@@ -214,11 +228,16 @@
    document.getElementById('scanEnvs').hidden=true;
    document.getElementById('probeBtn').hidden=true;
    document.getElementById('envSelect').parentElement.firstChild.textContent='运行位置';
-   document.getElementById('inputKind').title='随附序列为原始数据；已归一化模式用于用户导入数据';
+   document.getElementById('inputKind').title='处理数值按文件值使用，不再次归一化';
+   document.getElementById('assetIntro').textContent='在线版不预装实验数据或权重。导入的资源在本页面会话中可用，刷新后需重新导入。';
+   document.getElementById('dataImportHelp').textContent='选择本机的 CSV、TSV 或 JSON / JSONL 文件。文件在当前浏览器处理，不上传至 GitHub。Excel 等格式请用本地版。';
+   document.getElementById('modelImportHelp').textContent='请选择 FluxScope 导出的 GRU 模型（.flux.json）。.pt、.pth、ONNX 或 Python 适配器请用本地版。';
+   document.getElementById('importWeightFile').parentElement.firstChild.textContent='浏览器模型（.flux.json）';
+   for(const id of ['importSheet','arrayKey','arrayColumns'])document.getElementById(id).parentElement.hidden=true;
    initialize().then(c=>{
      if(!c.weights.length){
        document.getElementById('chartEmpty').querySelector('b').textContent='导入数据和模型后开始';
-       document.getElementById('chartEmpty').querySelector('span').textContent='在「资源与扩展」中导入文件';
+       document.getElementById('chartEmpty').querySelector('span').textContent='可从左侧选择本地数据文件和模型';
        card.textContent='此公开版不预装实验资产。请导入自己的CSV/JSON和.flux.json模型；文件只在当前浏览器处理。';
      }
    });
