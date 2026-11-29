@@ -126,7 +126,7 @@ def create(model, weight_path, device='cpu'):
         from models.network import Network
         input_dim = weights['proj.0.weight'].shape[1]
         if input_dim != len(model['features']):
-            raise ValueError('Model features and checkpoint input dimension differ')
+            raise ValueError('模型输入维度与权重或特征声明不符。')
         gate_count = 3 if arch == 'GRU' else 4
         hidden = weights['rnn.weight_hh_l0'].shape[0] // gate_count
         out_dim = weights['head.3.weight'].shape[0]
