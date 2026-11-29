@@ -13,23 +13,111 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
-def fixture():
+def fixture(features=None, outputs=None, bias=None):
+    features = features or ['speed','load','ambient','pressure']
+    outputs = outputs or [dict(id='Temp',label='排气温度',unit='°C'),dict(id='Energy',label='能耗',unit='kWh',factor=2)]
+    bias = bias or [24,3]
+    n, o = len(features), len(outputs)
     arrays = {
-        'proj.0.weight': ([1,4], [0,0,0,0]), 'proj.0.bias': ([1],[0]),
+        'proj.0.weight': ([1,n], [0]*n), 'proj.0.bias': ([1],[0]),
         'rnn.weight_ih_l0': ([3,1],[0,0,0]), 'rnn.weight_hh_l0': ([3,1],[0,0,0]),
         'rnn.bias_ih_l0': ([3],[0,0,0]), 'rnn.bias_hh_l0': ([3],[0,0,0]),
         'norm.0.weight': ([1,1],[0]), 'norm.0.bias': ([1],[0]),
         'head.0.weight': ([1,1],[0]), 'head.0.bias': ([1],[0]),
-        'head.3.weight': ([2,1],[0,0]), 'head.3.bias': ([2],[24,3]),
+        'head.3.weight': ([o,1],[0]*o), 'head.3.bias': ([o],bias),
     }
     tensors = {k:dict(shape=shape,data=base64.b64encode(struct.pack('<'+'f'*len(v),*v)).decode()) for k,(shape,v) in arrays.items()}
     return dict(format='fluxscope.gru.fp32.v1', architecture='GRU', warmup=1,
-                features=['speed','load','ambient','pressure'], tensors=tensors,
-                outputs=[dict(id='Temp',label='排气温度',unit='°C'),dict(id='Energy',label='能耗',unit='kWh',factor=2)])
+                features=features, tensors=tensors, outputs=outputs)
 
 
 def upload(page, selector, name, content, mime):
     page.locator(selector).set_input_files(dict(name=name,mimeType=mime,buffer=content.encode()))
+
+
+def many_signals(browser, port, width, errors):
+    page = browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.set_default_timeout(8000)
+    page.goto(f'http://127.0.0.1:{port}/')
+    page.locator('[data-tab=assets]').click()
+    names = [f'Sensor_{i}' for i in range(1, width+1)]
+    outs = [dict(id='SOC', unit='%')] if width == 10 else [dict(id='SOH', unit='%'),dict(id='SOC',unit='%')]
+    model = fixture(names, outs, [96] if width==10 else [92,64])
+    upload(page,'#importWeightFile',f'{width}.flux.json',json.dumps(model),'application/json')
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('已登记')
+    columns = ['time',*names[:-1], 'Unique Tail Column', *(o['id'] for o in outs)]
+    rows = [','.join(columns), *[','.join(str(v) for v in [r,*[i+10*r for i in range(1,width+1)],*[90]*len(outs)]) for r in range(140)]]
+    upload(page,'#importDataFile',f'{width}.csv','\n'.join(rows),'text/csv')
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 140 行')
+    page.locator('[data-tab=studio]').click()
+    expect(page.locator('#chartHeading')).to_have_text(outs[0]['id']+' 预测轨迹')
+    if width==30:
+        expect(page.locator('#extraTargets h3')).to_have_text('SOC 预测轨迹 · %')
+    expect(page.locator('#featureCharts canvas')).to_have_count(6)
+    expect(page.locator('#startBtn')).to_be_disabled()
+    expect(page.locator('#dataNote')).to_contain_text(names[-1])
+    page.locator('#openAdvanced').click()
+    expect(page.locator('#featureMapping select')).to_have_count(width)
+    page.locator(f'select[data-feature="{names[-1]}"]').select_option('Unique Tail Column')
+    page.locator('#closeAdvanced').click()
+    expect(page.locator('#startBtn')).to_be_enabled()
+    for _ in range((width-1)//6):
+        page.locator('#signalNext').evaluate("el => el.scrollIntoView({block:'center'})")
+        page.locator('#signalNext').click()
+    expect(page.locator('#signalPage')).to_have_text(f'{(width-1)//6+1} / {(width-1)//6+1} 页')
+    expect(page.locator('#signalNext')).to_be_disabled()
+    expect(page.locator('#featureCharts canvas')).to_have_count(width-6*((width-1)//6))
+    search = page.locator('#signalSearch')
+    search.fill('no such signal')
+    expect(page.locator('#signalEmpty')).to_contain_text('没有匹配')
+    expect(page.locator('#featureCharts canvas')).to_have_count(0)
+    search.fill('unique tail')
+    expect(page.locator('#featureCharts canvas')).to_have_count(1)
+    expect(page.locator('#featureCharts')).to_contain_text(names[-1]+' ← Unique Tail Column')
+    page.locator('.signal-pin').click()
+    page.locator('#signalCompare').click()
+    expect(page.locator('#featureCharts canvas')).to_have_count(1)
+    page.locator('#signalBrowse').click()
+    expect(search).to_have_value('unique tail')
+    search.clear()
+    for index in range(3):
+        page.locator(f'.signal-pin[value="{index}"]').click()
+    page.locator('.signal-pin[value="3"]').click()
+    expect(page.locator('#toast')).to_contain_text('最多固定 4')
+    page.locator('#signalCompare').click()
+    expect(page.locator('#signalCompare')).to_contain_text('4/4')
+    expect(page.locator('#featureCharts canvas')).to_have_count(4)
+    page.locator('#trustedModel').check()
+    page.locator('#speedRange').fill('6')
+    page.locator('#startBtn').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    expect(page.locator('#pointCounter')).to_have_text('140')
+    expect(page.locator('#featureCharts canvas')).to_have_count(4)
+    expect(page.locator(f'#featureValue{width-1}')).to_have_text(str(width+1390))
+    page.locator('#chartWindow').select_option('120')
+    page.wait_for_function(f"document.getElementById('featureCanvas{width-1}')._chart.t0 === 20")
+    page.locator(f'#featureCanvas{width-1}').evaluate("el => el.scrollIntoView({block:'center'})")
+    page.locator(f'#featureCanvas{width-1}').hover()
+    expect(page.locator('#signalCursor')).to_contain_text('游标读数')
+    assert int(page.locator(f'#featureValue{width-1}').inner_text()) < width+1390
+    for w in (1440,800,390):
+        page.set_viewport_size({'width':w,'height':900})
+        page.wait_for_function('document.documentElement.scrollWidth <= innerWidth+1')
+        assert page.locator(f'#featureCanvas{width-1}').bounding_box()['width']>100
+    page.locator('#themeToggle').click()
+    page.locator(f'.signal-pin[value="{width-1}"]').click()
+    expect(page.locator('#featureCharts canvas')).to_have_count(3)
+    page.locator('#openResults').click()
+    with page.expect_download() as download:
+        page.locator('#downloadCsv').click()
+    row = list(csv.DictReader(io.StringIO(download.value.path().read_text(encoding='utf-8-sig'))))[-1]
+    for i in range(1,width+1):
+        assert float(row[f'input.{i}.Sensor_{i}']) == i+1390, (i,row)
+    assert float(row[f'output.{outs[0]["id"]}.prediction']) == (96 if width==10 else 92)
+    page.close()
 
 
 def main():
@@ -42,6 +130,9 @@ def main():
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(f'http://127.0.0.1:{server.server_port}/')
+        expect(page.locator('#chartEmpty')).to_contain_text('导入数据和模型后开始')
+        expect(page.locator('#chartEmpty')).not_to_contain_text('GRU')
+        expect(page.locator('#chartHeading')).to_have_text('预测轨迹')
         page.locator('[data-tab="assets"]').click()
         upload(page,'#importWeightFile','dual.flux.json',json.dumps(fixture()),'application/json')
         page.locator('#importModelBtn').click()
@@ -64,8 +155,10 @@ def main():
         page.locator('.target-binding[data-target="Energy"] select').select_option('')
         page.locator('#closeAdvanced').click()
         expect(page.locator('#featureCharts canvas')).to_have_count(4)
+        expect(page.locator('#signalControls')).to_be_hidden()
+        expect(page.locator('#chartHeading')).to_have_text('排气温度 预测轨迹')
         expect(page.locator('#featureCharts')).to_contain_text('pressure ← p')
-        expect(page.locator('#extraTargets h3')).to_contain_text('能耗 · kWh')
+        expect(page.locator('#extraTargets h3')).to_contain_text('能耗 预测轨迹 · kWh')
         page.locator('#trustedModel').check()
         page.locator('#speedRange').fill('6')
         page.locator('#startBtn').click()
@@ -94,6 +187,8 @@ def main():
             page.set_viewport_size({'width':w,'height':900})
             page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
             assert page.locator('#targetCanvas0').bounding_box()['width']>100
+        for width in (10, 30):
+            many_signals(browser, server.server_port, width, errors)
         assert not errors,errors
         browser.close()
     server.shutdown()

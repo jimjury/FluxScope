@@ -102,7 +102,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 .compact-studio .metric-card p,.compact-studio .metric-card>span b,
 .compact-studio .readout-foot,.compact-studio .lcd-caption,.compact-studio .lcd-bottom,
 .compact-studio .brand small,.compact-studio .data-note,.compact-studio .section-label>span+span,
-.compact-studio #inputSignalNote,.compact-studio #scoreNote,.compact-studio .signal-icon,
+.compact-studio #scoreNote,.compact-studio .signal-icon,
 .compact-studio .rail-foot,.compact-studio .chart-empty span{display:none}
 .compact-studio .metric-card>span{font-size:12px;color:var(--text)}
 .compact-studio .metric-card>div{margin-top:8px}
@@ -189,3 +189,28 @@ button:not(:disabled):active{box-shadow:inset 0 0 0 2px var(--accent)}
 #outputSchema{border:1px solid var(--line);border-radius:6px;padding:10px}
 #outputSchema[hidden],#legacyOutputFields label[hidden],label[hidden],.lcd-meter[hidden]{display:none!important}
 @media(max-width:650px){.target-card canvas{height:185px}}
+
+/* Input visibility controls do not alter the input schema or the replay. */
+.signal-browser{padding:0 12px}
+.signal-count{font-size:12px;color:var(--muted);margin:0 0 6px;min-height:0}
+.signal-count:empty{display:none}
+.signal-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.signal-toolbar [role=group]{display:flex;flex:0 0 auto;gap:5px}
+.signal-toolbar input{flex:1 1 160px;min-width:0;padding:5px 8px;min-height:34px}
+.signal-toolbar button,.signal-page-nav button{padding:5px 10px;min-height:34px}
+.signal-toolbar button[aria-pressed=true],.signal-pin[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+.signal-controls .hint{margin:5px 0 9px}
+.signal-empty{color:var(--muted);padding:6px 0 13px;overflow-wrap:anywhere}
+.signal-page-nav{display:flex;align-items:center;justify-content:flex-start;gap:9px;padding:0 0 8px;color:var(--muted)}
+.compact-studio .feature-chart{border:1px solid var(--line);border-radius:7px;padding:5px 8px 3px}
+.compact-studio .feature-chart header{align-items:center;gap:6px}
+.compact-studio .feature-chart header b{min-width:0;overflow-wrap:anywhere;text-align:right}
+.signal-pin{padding:3px 7px;min-height:30px;white-space:nowrap;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:5px;font-size:11px}
+.compact-studio .feature-charts[data-mode=compare]{grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr))}
+.compact-studio .feature-charts[data-mode=compare] canvas{height:132px}
+#inputSignalNote{overflow-wrap:anywhere;text-align:right}
+#chartHeading,.target-card h3{overflow-wrap:anywhere;min-width:0}
+@media(max-width:650px){.signal-pin,.signal-toolbar button,.signal-page-nav button{min-height:36px}}
+/* Keep scrolled-to controls clear of the fixed replay bar, including keyboard focus. */
+html:has(.compact-studio){scroll-padding-bottom:90px}
+@media(max-width:650px){html:has(.compact-studio){scroll-padding-bottom:140px}}
