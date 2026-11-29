@@ -6,24 +6,55 @@
  const token='browser-session',id=()=>new Date().toISOString().replace(/[-:.TZ]/g,'')+'_'+Math.random().toString(36).slice(2,8);
  const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json; charset=utf-8'}});
  const db=new Promise((resolve,reject)=>{
-   const req=indexedDB.open('FluxScope-browser',1);
-   req.onupgradeneeded=()=>req.result.createObjectStore('runs',{keyPath:'id'});
-   req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+   const req=indexedDB.open('FluxScope-browser',2);
+   req.onupgradeneeded=event=>{
+     if(event.oldVersion<1)req.result.createObjectStore('runs',{keyPath:'id'});
+     if(event.oldVersion<2)req.result.createObjectStore('resources',{keyPath:'id'});
+   };
+   req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result);};
+   req.onerror=()=>reject(req.error);
+   req.onblocked=()=>reject(new Error('请关闭其他旧版 FluxScope 标签页，再刷新以启用本机资源保存。'));
  });
- async function persisted(action,key,value){
+ db.catch(()=>{});
+ let storageIssue='',initializing;
+ async function persisted(action,key,value,space='runs'){
    const database=await db;return new Promise((resolve,reject)=>{
-     const tx=database.transaction('runs',action==='get'||action==='all'?'readonly':'readwrite'),store=tx.objectStore('runs');
-     const req=action==='get'?store.get(key):action==='all'?store.getAll():action==='put'?store.put(value):store.delete(key);
-     req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+     const read=action==='get'||action==='all';
+     const tx=database.transaction(space,read?'readonly':'readwrite'),store=tx.objectStore(space);
+     const req=action==='get'?store.get(key):action==='all'?store.getAll():action==='put'?store.put(value):
+       action==='clear'?store.clear():store.delete(key);
+     tx.oncomplete=()=>resolve(req.result);
+     tx.onabort=tx.onerror=()=>reject(tx.error||req.error||new Error('浏览器存储失败'));
    });
  }
- async function initialize(){
-   if(catalog)return catalog;
-   const response=await nativeFetch(new URL('catalog.json',base));if(!response.ok)throw Error('无法加载网页资源目录');
-   catalog=await response.json();return catalog;
+ function restoreResource(record){
+   for(const [path,stored] of record.assets)uploads.set(path,stored);
+   if(record.dataset&&!catalog.datasets.some(d=>d.id===record.dataset.id))catalog.datasets.push(record.dataset);
+   if(record.model&&!catalog.models.some(m=>m.id===record.model.id))catalog.models.push(record.model);
+   if(record.weight&&!catalog.weights.some(w=>w.id===record.weight.id))catalog.weights.push(record.weight);
+ }
+ async function saveResource(record,paths){
+   record.assets=[...new Set(paths.filter(Boolean))].map(path=>{
+     if(!uploads.has(path))throw Error('找不到待登记文件，请重新选择。');
+     return [path,uploads.get(path)];
+   });
+   try{await persisted('put',null,record,'resources');}
+   catch(e){throw Error(e?.name==='QuotaExceededError'?'浏览器空间不足，未登记。请释放空间或使用本地版。':
+     '浏览器未能保存此资源：'+(e?.message||'请检查站点存储设置'));}
+   restoreResource(record);
+ }
+ function initialize(){
+   return initializing??=(async()=>{
+     const response=await nativeFetch(new URL('catalog.json',base));if(!response.ok)throw Error('无法加载网页资源目录');
+     catalog=await response.json();
+     try{for(const r of await persisted('all',null,null,'resources'))restoreResource(r);}
+     catch(e){storageIssue=e?.message||'浏览器未启用本机存储';}
+     return catalog;
+   })();
  }
  async function asset(path){
-   if(uploads.has(path))return uploads.get(path).text;
+   if(uploads.has(path)){const file=uploads.get(path);return file.text??await file.blob.text();}
+   if(typeof path!=='string'||path.startsWith('library/imported/'))throw Error('找不到浏览器中的此资源，请重新登记。');
    const response=await nativeFetch(new URL(path,base));if(!response.ok)throw Error('资源不存在：'+path);
    return response.text();
  }
@@ -80,14 +111,9 @@
  }
  async function route(path,options){
    await initialize();const u=new URL(path,location.href),body=options?.body?JSON.parse(options.body):{};
-   if(u.pathname.endsWith('/api/upload')){
-     const name=u.searchParams.get('name')||'upload.csv',file=options.body;
-     const key='library/imported/'+id()+'/'+name;
-     uploads.set(key,{text:await file.text(),name});return json({path:key,name});
-   }
    const action=u.pathname.slice(u.pathname.indexOf('/api/'));
    if(action==='/api/bootstrap')return json({token,version:catalog.version,catalog,
-     envs:[{path:'browser',name:'浏览器 CPU · 无需Python',current:true}],settings:{python:'browser'},root:'GitHub Pages · 浏览器本地计算'});
+     envs:[{path:'browser',name:'本机浏览器 · CPU',current:true}],settings:{python:'browser'},storage_warning:storageIssue,root:'GitHub Pages · 浏览器本地计算'});
    if(action==='/api/catalog')return json(catalog);
    if(action==='/api/demo'){
      const demo={raw:'example-raw',processed:'example-processed',model:'example-model',weight:'example-weights'};
@@ -98,12 +124,28 @@
          kind,path,rows:rows.length,columns:Object.keys(rows[0]),time:'time',temperature:'',condition:'',warmup:0});
        catalog.datasets.push(sample(demo.raw,'示例 · 原始观测','raw',raw,observed),
          sample(demo.processed,'示例 · 处理数据','normalized',prepared,input));
-       catalog.models.push({id:demo.model,name:'示例 · 趋势预测',architecture:'GRU',adapter:'builtin',
+       catalog.models.push({id:demo.model,name:'示例 · 目标预测',architecture:'GRU',adapter:'builtin',
          features:spec.features,outputs:spec.outputs});
        catalog.weights.push({id:demo.weight,model_id:demo.model,name:'示例权重',collection:'示例模型',
          dataset:'demo',condition:'',temperature:'',warmup:0,path:modelPath});
      }
      return json(demo);
+   }
+   if(action==='/api/demo-close'){
+     if(active)throw Error('请先结束当前运行');
+     catalog.models=catalog.models.filter(m=>m.id!=='example-model');
+     catalog.weights=catalog.weights.filter(w=>w.dataset!=='demo');
+     catalog.datasets=catalog.datasets.filter(d=>d.dataset!=='demo');
+     return json({ok:true});
+   }
+   if(action==='/api/clear-resources'){
+     if(active)throw Error('请先结束当前运行');
+     await persisted('clear',null,null,'resources');
+     catalog.datasets=catalog.datasets.filter(d=>!d.imported);
+     catalog.models=catalog.models.filter(m=>!m.imported);
+     catalog.weights=catalog.weights.filter(w=>!w.imported);
+     uploads.clear();
+     return json({ok:true});
    }
    if(action==='/api/envs')return json({envs:[{path:'browser',name:'浏览器 CPU',current:true}]});
    if(action==='/api/probe')return json({python:'browser',version:'浏览器模式',cuda:false,packages:{GRU:'内置JavaScript / Web Worker'}});
@@ -133,7 +175,7 @@
      const d={id:'custom/'+id(),name:body.name,dataset:'custom',temperature:'',condition:'',kind:body.kind,path:body.path,
        columns:body.columns,rows:body.rows,numeric:body.numeric||{},target:'',target_factor:1,
        time:body.columns.includes('Step_Runtime_sec')?'Step_Runtime_sec':'',imported:true,warmup:0};
-     catalog.datasets.push(d);return json(d);
+     await saveResource({id:d.id,dataset:d},[d.path]);return json(d);
    }
    if(action==='/api/import-model'){
      if(body.adapter!=='builtin'||body.architecture!=='GRU')throw Error('在线版接收FluxScope格式GRU；PyTorch/ONNX/Python适配器使用本地版');
@@ -161,9 +203,17 @@
      if(value.scaler)uploads.set(scalerPath,{text:JSON.stringify(value.scaler)});
      const w={id:'weight_'+id(),model_id:m.id,name:fileName,collection:'用户导入',path:body.weight_path,dataset:'custom',
        temperature:'',condition:'',warmup:value.warmup||0,scaler:body.scaler_path||(value.scaler?scalerPath:null),imported:true};
-     catalog.models.push(m);catalog.weights.push(w);return json({model:m,weight:w});
+     await saveResource({id:w.id,model:m,weight:w},[w.path,w.scaler]);return json({model:m,weight:w});
    }
-   if(action==='/api/archive-weight'){catalog.weights=catalog.weights.filter(w=>w.id!==body.id);return json({files_preserved:true});}
+   if(action==='/api/archive-weight'){
+     if(active)throw Error('请先结束当前运行');
+     const record=await persisted('get',body.id,null,'resources');
+     if(!record?.weight?.imported)throw Error('只能移除自己的模型和权重');
+     await persisted('delete',body.id,null,'resources');
+     catalog.weights=catalog.weights.filter(w=>w.id!==body.id);
+     catalog.models=catalog.models.filter(m=>m.id!==record.model.id||catalog.weights.some(w=>w.model_id===m.id));
+     return json({files_preserved:false});
+   }
    if(action==='/api/start'){
      if(active)throw Error('请先结束当前运行');
      const m=catalog.models.find(m=>m.id===body.model_id),w=catalog.weights.find(w=>w.id===body.weight_id),d=catalog.datasets.find(d=>d.id===body.dataset_id);
@@ -178,31 +228,44 @@
        const msg=e.data;
        if(msg.type==='runtime'){job.runtime=msg.runtime;job.status='running';}
        if(msg.type==='points')job.points.push(...msg.points);
-       if(msg.type==='summary'){job.summary=msg.summary;job.status=msg.summary.status;finish();}
-       if(msg.type==='error'){job.failure={error:msg.error};job.status='failed';finish();}
+       if(msg.type==='summary'){job.summary=msg.summary;finish(msg.summary.status);}
+       if(msg.type==='error'){job.failure={error:msg.error};finish('failed');}
      };
-     worker.onerror=e=>{job.failure={error:e.message||'浏览器推理线程失败'};job.status='failed';finish();};
-     function finish(){active=null;worker.terminate();delete job.worker;persisted('put',null,job).catch(()=>{});}
+     worker.onerror=e=>{job.failure={error:e.message||'浏览器推理线程失败'};finish('failed');};
+     async function finish(status){
+       worker.terminate();delete job.worker;job.status='finalizing';
+       if(m.id!=='example-model'){
+         try{await persisted('put',null,{...job,status});}
+         catch(error){job.storage_warning='浏览器未能保存运行档案。请在关闭页面前导出结果。';}
+       }
+       job.status=status;active=null;
+     }
      worker.postMessage({type:'start',request:{...body,data,model,scaler}});
      return json({id:runId,status:'loading'});
    }
    if(action==='/api/events'){
      const j=await getJob(u.searchParams.get('id')),offset=Number(u.searchParams.get('offset')||0),points=j.points.slice(offset,offset+2048);
      return json({points,offset:offset+points.length,more:offset+points.length<j.points.length,status:j.status,
-       runtime:j.runtime,summary:j.summary,failure:j.failure});
+       runtime:j.runtime,summary:j.summary,failure:j.failure,storage_warning:j.storage_warning});
    }
    if(action==='/api/control'){
-     const j=await getJob(body.id);Object.assign(j.control,body);
-     if(j.worker)j.worker.postMessage({type:'control',control:body});
-     j.status=body.paused?'paused':'running';return json(j.control);
+     const j=await getJob(body.id);
+     if(active!==body.id||!j.worker||j.control.stop)throw Error('此运行已结束，不能继续。');
+     const control={...j.control};
+     if(body.speed!=null)control.speed=body.speed;
+     if(body.paused!=null)control.paused=!!body.paused;
+     if(body.stop){control.stop=true;control.paused=false;}
+     j.control=control;j.worker.postMessage({type:'control',control});
+     j.status=control.stop?'stopping':control.paused?'paused':'running';
+     return json(control);
    }
    if(action==='/api/run')return json(await getJob(u.searchParams.get('id')));
    if(action==='/api/history'){
-     const saved=await persisted('all');const combined=new Map(saved.map(j=>[j.id,j]));for(const [k,j] of jobs)combined.set(k,j);
-     return json([...combined.values()].filter(j=>j.id.startsWith('RUN_')).sort((a,b)=>b.id.localeCompare(a.id)).map(j=>({id:j.id,status:j.status,summary:j.summary,model:j.request.model.name,dataset_id:j.request.dataset_id})));
+     const saved=await persisted('all').catch(()=>[]);const combined=new Map(saved.map(j=>[j.id,j]));for(const [k,j] of jobs)combined.set(k,j);
+     return json([...combined.values()].filter(j=>j.id.startsWith('RUN_')&&j.request.model.id!=='example-model').sort((a,b)=>b.id.localeCompare(a.id)).map(j=>({id:j.id,status:j.status,summary:j.summary,model:j.request.model.name,dataset_id:j.request.dataset_id})));
    }
    if(action==='/api/delete-run'){
-     if(active===body.id)throw Error('请先停止推理');
+     if(active===body.id)throw Error('请先结束推理');
      const job=await getJob(body.id);
      const trash=await persisted('get','trash')||{id:'trash',records:[]};
      trash.records.push(job);await persisted('put',null,trash);jobs.delete(body.id);await persisted('delete',body.id);
@@ -222,7 +285,7 @@
    if(url.startsWith('/api/')){
      try{
        if(url.startsWith('/api/upload')){await initialize();const name=new URL(url,location.href).searchParams.get('name');const key='library/imported/'+id()+'/'+name;
-         uploads.set(key,{text:await options.body.text(),name});return json({path:key,name});}
+         uploads.set(key,{blob:options.body,name});return json({path:key,name});}
        return await route(url,options);
      }catch(error){return json({error:error.message},400);}
    }
@@ -240,7 +303,7 @@
    document.getElementById('probeBtn').hidden=true;
    document.getElementById('envSelect').parentElement.firstChild.textContent='运行位置';
    document.getElementById('inputKind').title='切换预览原始曲线或使用处理数据预测';
-   document.getElementById('assetIntro').textContent='一次可选多个文件。刷新页面后需重新登记。';
+   document.getElementById('assetIntro').textContent='导入的资源保存在当前浏览器。下次可继续使用。';
    document.getElementById('dataImportHelp').textContent='支持 CSV、TSV、JSON / JSONL。';
    document.getElementById('modelImportHelp').textContent='在线版从 .flux.json 读取兼容 GRU 模型。其他结构请用本地版。';
    document.getElementById('importWeightFile').parentElement.firstChild.textContent='浏览器模型（.flux.json）';

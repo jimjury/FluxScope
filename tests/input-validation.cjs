@@ -92,10 +92,19 @@ test('application API imports, rejects before replay, and exports from a safe re
     queueMicrotask(() => req.onsuccess?.());
     return req;
   };
-  const db = {transaction:()=>({objectStore:()=>({
-    get:key=>finish(persisted.get(key)),
-    put:job=>{persisted.set(job.id,job);return finish(job.id);},
-  })})};
+  const stores={runs:persisted,resources:new Map()};
+  const db = {transaction:space=>{
+    const tx={},values=stores[space];
+    const result=value=>{const req={result:value};queueMicrotask(()=>tx.oncomplete?.());return req;};
+    tx.objectStore=()=>({
+      get:key=>result(values.get(key)),
+      getAll:()=>result([...values.values()]),
+      put:job=>{values.set(job.id,job);return result(job.id);},
+      delete:key=>{values.delete(key);return result(null);},
+      clear:()=>{values.clear();return result(null);},
+    });
+    return tx;
+  }};
   class Worker {
     constructor() {
       this.context=runInNewContext(worker+'\nonmessage', {atob,performance,setTimeout,onmessage:null,

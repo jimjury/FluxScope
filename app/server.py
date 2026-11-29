@@ -300,7 +300,12 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     info = run_info(body['id'])
                     control = info['control']
-                    control.update({k: body[k] for k in ['paused', 'stop', 'speed'] if k in body})
+                    job = JOBS.get(info['id'])
+                    if not job or job['process'].poll() is not None or control.get('stop'):
+                        raise ValueError('此运行已结束，不能继续。')
+                    control.update({k: body[k] for k in ['paused', 'speed'] if k in body})
+                    if body.get('stop'):
+                        control.update(stop=True, paused=False)
                     write_json(ROOT / 'runs' / info['id'] / 'control.json', control)
                     return self.send_json(control)
             if parsed.path == '/api/import-data':

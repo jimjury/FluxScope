@@ -209,6 +209,7 @@ function refreshDatasetGroups(preferred){
 function setDataView(kind){
   if(kind===S.view){$('inputKind').value=kind;return;}
   const previous=S.view;
+  if(previous==='normalized')S.lastPredictionForm=workspaceSnapshot().form;
   S.views[previous]={id:$('dataSelect').value,group:$('datasetGroup').value};
   S.view=kind;$('inputKind').value=kind;
   const saved=S.views[kind];
@@ -227,7 +228,7 @@ function dataChanged(preservePrediction=false){
   const d=selectedData();
   S.views[S.view]={id:d?.id,group:$('datasetGroup').value};
   $('sequenceLabel').textContent=S.view==='raw'?'原始数据':'处理数据';
-  $('chooseLocalData').textContent=S.view==='raw'?'选择原始数据…':'选择处理数据…';
+  $('chooseLocalData').textContent=S.view==='raw'?'选择原始数据':'选择处理数据';
   if(S.view==='raw'){
     $('dataNote').classList.remove('needs-attention');
     $('dataNote').textContent=d?(d.rows||0)+' 行 · 只看曲线':'未选择原始数据';
@@ -239,10 +240,13 @@ function dataChanged(preservePrediction=false){
 }
 function updateDemoCard(){
   $('demoCard').classList.toggle('hidden',!S.browserEdition||!!S.userUsedPrediction||S.active);
+  $('exitDemo').classList.toggle('hidden',!S.demoBack);
+  $('exitDemo').disabled=!!(S.active||S.starting||S.demoLoading);
 }
 async function demo(kind){
   if(S.active||S.starting||S.demoLoading||S.importing)return;
-  S.demoLoading=true;
+  S.demoBack??=workspaceSnapshot();
+  S.demoLoading=true;updateDemoCard();
   $('demoRun').disabled=$('demoRaw').disabled=true;
   try{
     const d=await api('/api/demo',{});
@@ -257,9 +261,74 @@ async function demo(kind){
     syncSelection('preferredModel',d.model);syncSelection('weight',d.weight);
     $('maxPoints').value='';$('speedRange').value='6';$('speedLabel').textContent='最大';
     await start();
+  }catch(e){
+    const back=S.demoBack;
+    await api('/api/demo-close',{}).catch(()=>{});
+    S.catalog=await api('/api/catalog').catch(()=>S.catalog);
+    S.demoBack=null;clearPrediction();restoreWorkspace(back);throw e;
   }finally{
-    S.demoLoading=false;$('demoRun').disabled=$('demoRaw').disabled=false;
+    S.demoLoading=false;$('demoRun').disabled=$('demoRaw').disabled=false;updateDemoCard();
   }
+}
+function workspaceSnapshot(){
+  const visible={id:$('dataSelect').value,group:$('datasetGroup').value};
+  const form=S.view==='normalized'?{
+    group:$('collectionSelect').value,model:$('modelSelect').value,weight:$('weightSelect').value,
+    mapping:Object.fromEntries(namedInputs().map(x=>[x.name,x.column])),
+    targets:currentTargets(true),time:$('timeColumn').value,warmup:$('warmup').value,max:$('maxPoints').value,
+    interval:$('sampleInterval').value,speed:$('speedRange').value
+  }:S.lastPredictionForm;
+  return {view:S.view,views:{...S.views,[S.view]:visible},form};
+}
+const WORKSPACE_KEY='FluxScope:workspace:v1';
+function saveWorkspace(){
+  if(!S.browserEdition||S.demoBack||S.restoring)return;
+  const saved=workspaceSnapshot();S.lastPredictionForm=saved.form;
+  try{localStorage.setItem(WORKSPACE_KEY,JSON.stringify(saved));}catch{}
+}
+function restoreWorkspace(snapshot){
+  if(!snapshot?.views)return;
+  S.restoring=true;
+  try{
+    const wanted=snapshot.view==='raw'?'raw':'normalized',saved=snapshot.form,selection=snapshot.views.normalized||{};
+    S.views={raw:snapshot.views.raw||{},normalized:selection};
+    S.view='normalized';$('inputKind').value='normalized';
+    showTab('studio');refreshDatasetGroups(selection.group);renderDatasets(selection.id);
+    if(saved){
+      if(S.catalog.weights.some(w=>w.collection===saved.group))syncSelection('collection',saved.group);
+      if(S.catalog.models.some(m=>m.id===saved.model))syncSelection('model',saved.model);
+      if(S.catalog.weights.some(w=>w.id===saved.weight))syncSelection('weight',saved.weight);
+      if(selectedData()?.id===selection.id&&selectedModel()?.id===saved.model){
+        const valid=(el,value)=>{if([...el.options].some(o=>o.value===value))el.value=value;};
+        inputSelectors().forEach(el=>valid(el,saved.mapping?.[el.dataset.feature]));
+        valid($('timeColumn'),saved.time);bindOutputOptions(saved.targets||{},false);
+        for(const [id,value] of [['warmup',saved.warmup],['sampleInterval',saved.interval],['maxPoints',saved.max],['speedRange',saved.speed]])
+          if(value!=null)$(id).value=value;
+        $('speedLabel').textContent=speed()==='max'?'最大':speed()+'×';
+        handleMappingState();
+      }
+    }
+    S.lastPredictionForm=saved;
+    if(wanted==='raw')showTab('raw');
+  }finally{S.restoring=false;}
+}
+function clearPrediction(){
+  resetChartView();clearTimeout(S.timer);
+  S.points=[];S.run=null;S.summary=null;S.runtime={};S.runOutputs=null;S.runModel=null;S.runTargets=null;S.seenTruth=null;
+  S.selectionKey=null;S.predictionDataId=null;
+  $('resultActions').classList.add('hidden');$('chartEmpty').classList.remove('hidden');
+  $('chartEmpty').querySelector('b').textContent='导入数据和模型后开始';
+  $('chartEmpty').querySelector('span').textContent=S.browserEdition?'可用上方示例，或从左侧导入自己的文件':'请先登记自己的数据和模型';
+  resetReadout();setStatus('ready');scheduleDraw();
+}
+async function exitDemo(){
+  if(!S.demoBack||S.active||S.starting)return;
+  const back=S.demoBack;
+  await api('/api/demo-close',{});S.catalog=await api('/api/catalog');
+  clearPrediction();S.demoBack=null;S.userUsedPrediction=false;
+  restoreWorkspace(back);updateDemoCard();renderLibrary();saveWorkspace();
+  $('demoCard').scrollIntoView({block:'nearest'});
+  (S.view==='raw'?$('inputKind'):$('demoRun')).focus({preventScroll:true});
 }
 function inputSelectors(){return [...$('featureMapping').querySelectorAll('select')];}
 function targetRows(){return [...$('targetMappings').querySelectorAll('.target-binding')];}
@@ -560,7 +629,9 @@ function renderTargets(specs, known=!!(S.runOutputs||selectedModel())){
   const main=focusSpec();
   setSeriesLegend($('mainPredLegend'),main,'forecast',known);
   setSeriesLegend($('mainTruthLegend'),main,'actual',known);
-  $('chartHeading').textContent=targetTitle(main,known);
+  $('mainPredLegend').querySelector('span').textContent='预测值';
+  $('mainTruthLegend').querySelector('span').textContent='真实值';
+  $('chartHeading').textContent='预测轨迹';
   $('readoutTitle').textContent=known?'当前预测 · '+main.label:'当前预测';
   $('lcdUnit').textContent=unit();renderDisplayOptions(main,known);
   $('mainChart').setAttribute('aria-label',main.label+' 的预测轨迹');
@@ -638,16 +709,15 @@ function pointDetails(point,o){
 function renderTargetCharts(point,pinned){
   const main=focusSpec();
   $('mainTruthLegend').classList.toggle('hidden',!hasTruth(main));
-  $('targetTruthSource').textContent=selectedModel()||S.runOutputs?truthCaption(main):'';
-  $('targetInspect').classList.toggle('hidden',!pinned);
-  $('targetInspect').textContent=pinned?pointDetails(point,main):'';
+  $('targetInspect').classList.toggle('hidden',!pinned||!!S.floatTip);
+  $('targetInspect').textContent=pinned&&!S.floatTip?pointDetails(point,main):'';
   const tip=$('chartTip');
   tip.hidden=!S.floatTip||!pinned;
   if(pinned&&S.floatTip){
     $('chartTipValues').textContent=pointDetails(point,main);
     positionChartTip();
   }
-  $('clearTargetCursor').classList.toggle('hidden',!pinned);
+  $('clearTargetCursor').classList.toggle('hidden',!pinned||!!S.floatTip);
   S.visibleTargets?.forEach((o,i)=>{
     const p=resultFor(point,o),metric=scopedSummary(o),u=metricFor(o);
     $('targetTruthLegend'+i).classList.toggle('hidden',!hasTruth(o));
@@ -675,7 +745,7 @@ function renderFocusReadout(point){
   }
 }
 function setStatus(status) {
-  const labels={ready:['准备就绪','READY TO OBSERVE'],loading:['载入环境与模型','INITIALIZING'],running:['正在逐点推理','STREAMING'],finalizing:['正在保存结果','FINALIZING'],paused:['已暂停','PAUSED'],stopping:['正在停止','STOPPING'],completed:['推理完成','COMPLETE'],stopped:['已停止 · 部分结果','STOPPED'],failed:['运行失败','FAILED'],interrupted:['运行中断','INTERRUPTED']};
+  const labels={ready:['准备就绪','READY TO OBSERVE'],loading:['载入环境与模型','INITIALIZING'],running:['正在逐点推理','STREAMING'],finalizing:['正在保存结果','FINALIZING'],paused:['已暂停','PAUSED'],stopping:['正在结束','STOPPING'],completed:['推理完成','COMPLETE'],stopped:['已结束 · 部分结果','STOPPED'],failed:['运行失败','FAILED'],interrupted:['运行中断','INTERRUPTED']};
   const [title,sub]=labels[status]||labels.ready;
   if($('runBadge')){$('runBadge').querySelector('b').textContent=title;$('runBadge').querySelector('small').textContent=sub;}
   $('transportTitle').textContent=title;
@@ -683,7 +753,7 @@ function setStatus(status) {
   document.body.classList.toggle('paused',status==='paused');
 }
 function lockControls(locked) {
-  document.querySelectorAll('.config-panel select,.config-panel input,.config-panel button,#advancedBody select,#advancedBody input,#advancedBody button').forEach(el=>{if(el.id!=='inputKind')el.disabled=locked;});
+  document.querySelectorAll('.config-panel select,.config-panel input,.config-panel button,#advancedBody select,#advancedBody input,#advancedBody button').forEach(el=>{if(el.id!=='inputKind')el.disabled=locked||(S.browserEdition&&el.id==='envSelect');});
   $('startBtn').disabled=locked;$('stopBtn').disabled=!locked;$('pauseBtn').disabled=!locked;
   if(!locked){
     for(const id of ['collectionSelect','modelSelect','weightSelect','datasetGroup','dataSelect'])$(id).disabled=![...$(id).options].some(o=>o.value);
@@ -697,15 +767,16 @@ async function start() {
   resetChartView();S.cursorRow=null;S.cursorPinned=false;S.points=[];S.offset=0;S.summary=null;S.runtime={};S.total=body.max_points?Math.min(body.max_points,selectedData().rows):selectedData().rows;
   S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.runModel=structuredClone(selectedModel());S.runOutputs=schema(S.runModel);S.requestWarmup=body.warmup;S.runTargets=body.targets;S.seenTruth=new Set();S.started=Date.now();
   $('resultActions').classList.add('hidden');$('chartEmpty').classList.remove('hidden');$('chartEmpty').querySelector('b').textContent='正在载入推理环境';
-  describeSignals(body.input_kind);buildFeatureCharts(namedInputs());renderTargets(S.runOutputs);resetReadout();lockControls(true);setStatus('loading');showTab('studio');
+  describeSignals(body.input_kind);buildFeatureCharts(namedInputs());renderTargets(S.runOutputs);resetReadout();lockControls(true);$('pauseBtn').disabled=$('stopBtn').disabled=true;setStatus('loading');showTab('studio');
   const weightName=selectedWeight().name;
-  S.starting=true;
+  S.starting=true;S.ending=false;
   try{
     const result=await api('/api/start',body);S.run=result.id;S.active=true;S.paused=false;S.userUsedPrediction=true;updateDemoCard();
+    $('pauseBtn').disabled=$('stopBtn').disabled=false;
     $('pauseBtn').textContent='Ⅱ 暂停';log('运行 '+result.id+'；'+weightName);
     if(S.runModel.adapter==='builtin'&&['CNN','TCN','Transformer'].includes(S.runModel.architecture))log('此模型按当前历史前缀计算，长序列可能更慢。');
     poll(result.id);
-  }catch(e){lockControls(false);setStatus('failed');throw e;}finally{S.starting=false;}
+  }catch(e){lockControls(false);setStatus('failed');throw e;}finally{S.starting=false;updateDemoCard();}
 }
 function resetReadout() {
   ['lcdValue','truthValue','errorValue','pointLatency','rmseValue','maeValue','meanLatency','memoryValue','totalCompute','wallTime','minMaxTime','p95Time','peakMemory'].forEach(id=>$(id).textContent='—');
@@ -723,11 +794,14 @@ async function poll(runId) {
     const specs=activeSpecs();
     for(const p of reply.points){for(const o of specs)if(!S.seenTruth.has(o.id)&&Number.isFinite(resultFor(p,o).truth))S.seenTruth.add(o.id);S.points.push(p);S.latencyTotal+=p.inference_ms;S.min=Math.min(S.min,p.inference_ms);S.max=Math.max(S.max,p.inference_ms);S.peak=p.memory_peak_MiB??S.peak;}
     if(reply.points.length){$('chartEmpty').classList.add('hidden');updateReadout();scheduleDraw();}
-    setStatus(S.paused&&reply.status==='running'?'paused':reply.status);
+    const terminal=['completed','stopped','failed','interrupted'].includes(reply.status);
+    setStatus(S.ending&&!terminal&&reply.status!=='finalizing'?'stopping':S.paused&&reply.status==='running'?'paused':reply.status);
     if(reply.summary)S.summary=reply.summary;
     if(reply.more){S.timer=setTimeout(()=>poll(runId),20);return;}
-    if(['completed','stopped','failed','interrupted'].includes(reply.status)){
-      S.active=false;lockControls(false);S.summary=reply.summary;renderSummary();
+    if(terminal){
+      S.active=false;S.ending=false;lockControls(false);S.summary=reply.summary;renderSummary();updateDemoCard();
+      if($('endRunDialog').open)$('endRunDialog').close('cancel');
+      if(reply.storage_warning){toast(reply.storage_warning,true);log(reply.storage_warning,true);}
       if(reply.failure){log(reply.failure.error,true);toast(reply.failure.error,true);$('chartEmpty').querySelector('b').textContent='运行失败，请查看诊断日志';}
       else log('运行结束：'+S.points.length+'条观测；评分'+(S.summary?.scored||0)+'点。');
       $('resultActions').classList.remove('hidden');$('savedRun').textContent='runs/'+runId;
@@ -767,7 +841,7 @@ function renderSummary(){
   $('minMaxTime').textContent=num(s.inference_min_ms,3)+' / '+num(s.inference_max_ms,3)+' ms';
   $('p95Time').textContent=num(s.inference_p95_ms,3)+' ms';$('peakMemory').textContent=num(s.memory_peak_MiB)+' MiB';
   $('memoryValue').textContent=num(s.memory_final_MiB);
-  $('lcdState').textContent=s.status==='completed'?'已完成':'已停止';
+  $('lcdState').textContent=s.status==='completed'?'已完成':s.status==='stopped'?'已结束':s.status==='failed'?'运行失败':'运行中断';
 }
 async function control(body){if(S.run&&S.active)return api('/api/control',{id:S.run,...body});}
 function renderLibrary(){
@@ -784,12 +858,12 @@ function renderLibrary(){
       $('importOutputFactor').value=m.output_factor??1;
       $('importOutputUnit').value=m.output_unit||'';$('importOutputName').value=m.output_name||'';
     };
-    const archiveButton=document.createElement('button');archiveButton.id='archiveImportedWeight';archiveButton.className='secondary full';archiveButton.textContent='归档左侧当前选中的用户权重配置';
+    const archiveButton=document.createElement('button');archiveButton.id='archiveImportedWeight';archiveButton.className='secondary full';archiveButton.textContent=S.browserEdition?'移除左侧选中的用户模型 / 权重':'归档左侧选中的用户权重';
     $('importModelBtn').after(archiveButton);
     archiveButton.onclick=guard(async()=>{
       const w=selectedWeight();if(!w?.imported)throw new Error('请先在左侧选择一条用户导入的权重配置。内置正式配置保持只读。');
-      if(!confirm('归档此配置？文件和旧登记快照会保留，可从Archive恢复。'))return;
-      await api('/api/archive-weight',{id:w.id});S.catalog=await api('/api/catalog');renderModels();renderLibrary();toast('配置已归档，原文件保留。');
+      if(!confirm(S.browserEdition?'移除浏览器中的这份模型和权重？运行档案和原文件不受影响。':'归档此配置？文件和旧登记快照会保留，可从 Archive 恢复。'))return;
+      await api('/api/archive-weight',{id:w.id});S.catalog=await api('/api/catalog');renderModels();renderLibrary();saveWorkspace();toast(S.browserEdition?'已移除浏览器中的权重，原文件保留。':'配置已归档，原文件保留。');
     });
   }
   options($('importExistingModel'),S.catalog.models,$('importExistingModel').value,'新建模型定义');
@@ -1003,7 +1077,7 @@ async function runImportBatch(kind,process,finish,report,contextFor){
     summaryForBatch(kind,ok,bad,skipped,report);
     if(ok.length){
       S.catalog=await api('/api/catalog');
-      finish(ok,bad);renderLibrary();
+      finish(ok,bad);renderLibrary();saveWorkspace();
       $('assetCount').textContent=S.catalog.weights.length+' 套配置';
     }
   }finally{
@@ -1211,7 +1285,7 @@ function zoomPoints(view,base){
 }
 function visiblePoints(){return S.overviewZoom?.range?zoomPoints(S.overviewZoom,S.points):basePoints();}
 function cleanCursor(){
-  S.cursorRow=null;S.cursorPinned=false;scheduleDraw();
+  S.cursorRow=null;S.cursorPinned=false;S.floatTip=false;$('floatChartTip').setAttribute('aria-pressed','false');scheduleDraw();
 }
 function resetChartView(){
   S.overviewZoom={range:null,back:[],selecting:false};cleanCursor();
@@ -1349,7 +1423,11 @@ function bindDetailInspector(){
     v.cursor=pts[Math.min(pts.length-1,Math.max(0,i))].row;v.pinned=true;scheduleDraw();
   });
   $('floatChartTip').onclick=()=>{
-    S.floatTip=!S.floatTip;$('floatChartTip').setAttribute('aria-pressed',String(S.floatTip));scheduleDraw();
+    if(S.floatTip){$('dockChartTip').click();return;}
+    const pts=visiblePoints(),point=pointAtRow(pts,S.cursorRow)||pts.at(-1);
+    if(!point)return;
+    S.cursorRow=point.row;S.cursorPinned=true;S.floatTip=true;
+    $('floatChartTip').setAttribute('aria-pressed','true');scheduleDraw();
   };
   $('dockChartTip').onclick=()=>{
     S.floatTip=false;$('floatChartTip').setAttribute('aria-pressed','false');$('floatChartTip').focus({preventScroll:true});scheduleDraw();
@@ -1402,7 +1480,8 @@ function draw(){
   $('saveChart').disabled=!pts.length;
   $('refreshChart').disabled=!pts.length;
   const dock=$('targetInspect').parentElement;
-  dock.classList.toggle('hidden',!pts.length&&!$('targetTruthSource').textContent);
+  dock.classList.toggle('hidden',!inspection||!!S.floatTip);
+  $('floatChartTip').disabled=!pts.length;
   updateZoomControls('chartZoom',view,pts);
   const v=S.signalDetail;
   if(v&&$('signalDialog').open){
@@ -1431,6 +1510,11 @@ function bind(){
   document.querySelector('.config-panel').append(button);
   for(const d of [...document.querySelectorAll('.config-panel>details')]){d.open=true;d.querySelector('summary').style.display='none';$('advancedBody').append(d);}
   const envLabel=$('envSelect').parentElement;$('advancedBody').prepend(envLabel);envLabel.after($('scanEnvs'));
+  const envInfo=document.createElement('p');envInfo.id='environmentInfo';envInfo.className='environment-info hint';
+  $('scanEnvs').after(envInfo);
+  const mappingIntro=document.createElement('p');mappingIntro.className='hint';
+  mappingIntro.textContent='必需输入由所选模型声明。请选择文件中对应的数据列；真值可不提供。';
+  $('mappingStatus').before(mappingIntro);
   button.onclick=()=>$('advancedDialog').showModal();$('closeAdvanced').onclick=()=>$('advancedDialog').close();
   const results=document.createElement('dialog');results.id='resultsDialog';
   results.innerHTML='<div class="modal-head"><h2>结果导出与运行诊断</h2><button class="icon-btn" id="closeResults">×</button></div>';
@@ -1448,20 +1532,24 @@ function bind(){
   document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>showTab(b.dataset.tab==='studio'&&S.view==='raw'?'raw':b.dataset.tab));
   bindImportQueues();
   $('goImport').onclick=()=>showTab('assets');
-  const chooseFile=(card,id)=>{
-    showTab('assets');
-    const file=$(id);
-    $(card).scrollIntoView({block:'nearest'});
-    file.focus({preventScroll:true});
-    file.click(); // Synchronous click retains the navigation button's user activation.
+  const openImport=(card,id)=>{
+    showTab('assets');$(card).scrollIntoView({block:'nearest'});$(id).focus({preventScroll:true});
   };
-  const chooseData=kind=>{selectImportRole(kind);chooseFile('importDataCard','importDataFile');};
-  $('chooseLocalData').onclick=()=>chooseData(S.view);
-  $('importRaw').onclick=()=>chooseData('raw');
-  $('importProcessed').onclick=()=>chooseData('normalized');
+  $('chooseLocalData').onclick=()=>{selectImportRole(S.view);openImport('importDataCard','importDataFile');};
+  $('importRaw').onclick=()=>selectImportRole('raw');
+  $('importProcessed').onclick=()=>selectImportRole('normalized');
   $('demoRun').onclick=guard(()=>demo('normalized'));
   $('demoRaw').onclick=guard(()=>demo('raw'));
-  $('chooseLocalModel').onclick=()=>chooseFile('importModelCard','importWeightFile');
+  $('chooseLocalModel').onclick=()=>openImport('importModelCard','importWeightFile');
+  $('exitDemo').onclick=guard(exitDemo);
+  $('clearBrowserResources').onclick=guard(async()=>{
+    if(S.active||S.starting||S.importing)throw Error('请先完成当前操作。');
+    if(!confirm('清除本浏览器中已导入的数据和模型？原始文件和运行档案会保留。'))return;
+    await api('/api/clear-resources',{});
+    S.catalog=await api('/api/catalog');registeredFiles.raw=[];registeredFiles.normalized=[];registeredFiles.model=[];
+    clearPrediction();S.views={raw:{},normalized:{}};S.lastPredictionForm=null;
+    refreshDatasetGroups();renderDatasets();renderLibrary();saveWorkspace();toast('已清除本机导入资源，运行档案仍保留。');
+  });
   $('rawSearch').oninput=()=>{if(S.raw?.data){S.raw.page=0;renderRawCharts();}};
   $('rawPrev').onclick=()=>{if(S.raw?.data){S.raw.page--;renderRawCharts();}};
   $('rawNext').onclick=()=>{if(S.raw?.data){S.raw.page++;renderRawCharts();}};
@@ -1480,9 +1568,19 @@ function bind(){
   $('addOutput').onclick=addOutput;
   $('envSelect').onchange=()=>{$('pythonPath').value=$('envSelect').value;$('probeResult').textContent='';};
   $('startBtn').onclick=guard(start);
-  $('pauseBtn').onclick=guard(async()=>{S.paused=!S.paused;await control({paused:S.paused});$('pauseBtn').textContent=S.paused?'▶ 继续':'Ⅱ 暂停';setStatus(S.paused?'paused':'running');log(S.paused?'已暂停；隐藏状态保留。':'继续当前序列。');});
-  $('stopBtn').onclick=guard(async()=>{await control({stop:true,paused:false});setStatus('stopping');log('已请求停止，保存已完成的部分结果。');});
-  $('speedRange').oninput=guard(async()=>{$('speedLabel').textContent=speed()==='max'?'最大':speed()+'×';await control({speed:speed()});});
+  $('pauseBtn').onclick=guard(async()=>{if(!S.active||S.ending)return;const paused=!S.paused;await control({paused});S.paused=paused;$('pauseBtn').textContent=S.paused?'▶ 继续':'Ⅱ 暂停';setStatus(S.paused?'paused':'running');log(S.paused?'已暂停；隐藏状态保留。':'继续当前序列。');});
+  const endDialog=$('endRunDialog');
+  $('stopBtn').onclick=()=>{
+    if(!S.active||S.ending||endDialog.open)return;
+    endDialog.dataset.run=S.run;endDialog.returnValue='cancel';endDialog.showModal();
+  };
+  endDialog.addEventListener('close',guard(async()=>{
+    if(endDialog.returnValue!=='end'||endDialog.dataset.run!==S.run||!S.active||S.ending)return;
+    S.ending=true;$('pauseBtn').disabled=$('stopBtn').disabled=true;
+    try{await control({stop:true,paused:false});if(S.active){S.paused=false;setStatus('stopping');log('已请求结束，保存已完成的结果。');}}
+    catch(error){S.ending=false;if(S.active)$('pauseBtn').disabled=$('stopBtn').disabled=false;throw error;}
+  }));
+  $('speedRange').oninput=guard(async()=>{$('speedLabel').textContent=speed()==='max'?'最大':speed()+'×';if(!S.ending)await control({speed:speed()});});
   $('themeToggle').onclick=()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';scheduleDraw();};
   const more=$('plotMore'),group=$('plotExtras');
   const closeMore=()=>more.setAttribute('aria-expanded','false');
@@ -1492,6 +1590,10 @@ function bind(){
   more.closest('.primary-chart-tools').addEventListener('keydown',e=>{if(e.key==='Escape'&&more.getAttribute('aria-expanded')==='true'){closeMore();more.focus();}});
   $('chartWindow').onchange=()=>{resetChartView();if(more.getAttribute('aria-expanded')==='true'){closeMore();if(more.offsetWidth)more.focus();}};
   window.addEventListener('resize',scheduleDraw);
+  if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(scheduleDraw);
+    observer.observe($('mainChart').parentElement);
+  }
   $('saveChart').onclick=()=>savePlot('mainChart',focusSpec());
   $('refreshChart').onclick=()=>{
     document.querySelectorAll('#studioPage canvas').forEach(c=>{c._base=null;});
@@ -1541,13 +1643,13 @@ function bind(){
   };
   $('mainChart').onclick=e=>{
     const p=pointAtPointer($('mainChart'),e);if(!p)return;
-    S.cursorPinned=!S.cursorPinned;S.cursorRow=p.row;scheduleDraw();
+    S.cursorPinned=S.floatTip||!S.cursorPinned;S.cursorRow=p.row;scheduleDraw();
   };
   $('mainChart').onpointerleave=()=>{if(!S.cursorPinned)cleanCursor();};
   const inspectSecondary=(e,toggle)=>{
     if(!e.target.matches('canvas[data-target-index]')||S.overviewZoom.selecting)return;
     const p=pointAtPointer(e.target,e);if(!p)return;
-    if(toggle)S.cursorPinned=!S.cursorPinned;
+    if(toggle)S.cursorPinned=S.floatTip||!S.cursorPinned;
     else if(S.cursorPinned||S.cursorRow===p.row)return;
     S.cursorRow=p.row;scheduleDraw();
   };
@@ -1555,7 +1657,7 @@ function bind(){
   $('extraTargets').onclick=e=>inspectSecondary(e,true);
   $('extraTargets').onpointerleave=()=>{if(!S.cursorPinned)cleanCursor();};
   const keys=e=>{
-    if(e.key==='Escape'){S.cursorPinned=false;S.cursorRow=null;scheduleDraw();return;}
+    if(e.key==='Escape'){cleanCursor();return;}
     if(!['ArrowLeft','ArrowRight'].includes(e.key)||e.target.tagName!=='CANVAS')return;
     const pts=visiblePoints();if(!pts.length)return;
     e.preventDefault();
@@ -1573,7 +1675,19 @@ async function boot(){
   $('version').textContent='v'+r.version;$('footerPath').textContent=r.root;
   options($('envSelect'),r.envs.map(x=>({id:x.path,name:x.name})),r.settings.python||r.envs.find(x=>x.current)?.path);
   $('pythonPath').value=$('envSelect').value;
+  if(S.browserEdition){
+    $('openAdvanced').textContent='数据映射与运行环境';
+    $('envSelect').disabled=true;
+    $('environmentInfo').textContent='在线版在当前浏览器运行，不读取系统中的 Python 或 Conda。需要选择本机环境时，请启动右上角下载的本地版。';
+    $('clearBrowserResources').classList.remove('hidden');
+    if(r.storage_warning){$('browserStorageNote').classList.remove('hidden');$('browserStorageNote').textContent='⚠ '+r.storage_warning;}
+  }else $('environmentInfo').textContent='选择已检测到的本机 Python / Conda，或手动填写解释器的完整路径，再检测依赖。';
   refreshDatasetGroups();renderDatasets();
+  if(S.browserEdition){
+    try{restoreWorkspace(JSON.parse(localStorage.getItem(WORKSPACE_KEY)));}catch{}
+    document.addEventListener('change',saveWorkspace);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWorkspace();});
+  }
   $('assetCount').textContent=S.catalog.weights.length+' 套配置';renderLibrary();updateDemoCard();scheduleDraw();
   log('本地观测台就绪。当前资源：'+S.catalog.models.length+'种模型 / '+S.catalog.weights.length+'项权重配置 / '+S.catalog.datasets.length+'份数据。');
 }

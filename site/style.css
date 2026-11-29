@@ -426,3 +426,16 @@ body[data-page=raw] .prediction-config,body[data-page=raw] #openAdvanced{display
 }
 .duplicate-text{color:#824803}
 [data-theme=dark] .duplicate-text{color:#ffe0a8}
+
+/* Explicit chart controls and clear, reversible navigation. */
+.primary-chart-tools .plot-float{padding:4px 7px;min-height:28px;font-size:11px;white-space:nowrap}
+.primary-chart-tools .plot-float[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
+.resource-head,.confirm-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.confirm-actions{justify-content:flex-end;margin-top:18px}
+#endRunDialog{max-width:min(92vw,430px)}
+#endRunDialog p{margin:10px 0}
+#advancedBody .environment-info{margin:8px 0 12px}
+.body-artifact{overflow-wrap:anywhere}
+@media(max-width:650px){
+ .primary-chart-tools .plot-float{padding:3px 4px}
+}

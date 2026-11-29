@@ -54,7 +54,7 @@ def many_signals(browser, port, width, errors):
     page.locator('#importDataBtn').click()
     expect(page.locator('#importDataResult')).to_contain_text('已登记 140 行')
     page.locator('[data-tab=studio]').click()
-    expect(page.locator('#chartHeading')).to_have_text(outs[0]['id']+' 预测轨迹')
+    expect(page.locator('#readoutTitle')).to_have_text('当前预测 · '+outs[0]['id'])
     if width==30:
         expect(page.locator('#extraTargets h3')).to_have_text('SOC 预测轨迹 · %')
     expect(page.locator('#featureCharts canvas')).to_have_count(6)
@@ -145,12 +145,12 @@ def many_targets(browser, port, errors):
     page.locator('#speedRange').fill('6')
     page.locator('#startBtn').click()
     expect(page.locator('#transportTitle')).to_have_text('推理完成')
-    expect(page.locator('#chartHeading')).to_have_text('SOC 预测轨迹')
+    expect(page.locator('#readoutTitle')).to_have_text('当前预测 · SOC')
     page.locator('#mainChart').press('ArrowLeft')
     page.locator('#mainChart').press('ArrowLeft')
     expect(page.locator('#targetInspect')).to_contain_text('真值 0 %')
     page.locator('#targetFocus').select_option('Flow')
-    expect(page.locator('#chartHeading')).to_have_text('Flow 预测轨迹')
+    expect(page.locator('#readoutTitle')).to_have_text('当前预测 · Flow')
     expect(page.locator('#targetInspect')).to_contain_text('真值 4 L/s')
     expect(page.locator('#truthValue')).to_have_text('11 L/s')
     expect(page.locator('#rmseCaption')).to_have_text('已评分 2 点')
@@ -159,14 +159,14 @@ def many_targets(browser, port, errors):
     expect(page.locator('#truthValue')).to_have_text('91 %')
     expect(page.locator('#rmseValue')).to_have_text('1')
     page.locator('#targetFocus').select_option('Energy')
-    expect(page.locator('#targetTruthSource')).to_have_text('未绑定真值 · 仅预测')
+    expect(page.locator('#mainTruthLegend')).to_be_hidden()
     expect(page.locator('#rmseCaption')).to_have_text('已评分 0 点')
     page.wait_for_function('document.documentElement.scrollWidth <= innerWidth+1')
     page.locator('[data-tab=history]').click()
     page.locator('[data-load-run]').first.click()
     expect(page.locator('#pointCounter')).to_have_text('3')
     page.locator('#targetFocus').select_option('Flow')
-    expect(page.locator('#targetTruthSource')).to_have_text('真值列：Flow')
+    expect(page.locator('#mainTruthLegend')).to_be_visible()
     expect(page.locator('#rmseValue')).to_have_text('2.24')
     page.close()
 
@@ -245,8 +245,9 @@ def chart_detail(browser, port, errors):
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(f'http://127.0.0.1:{port}/')
     expect(page.locator('#chartZoomIn')).to_be_disabled()
+    expect(page.locator('#floatChartTip')).to_be_disabled()
     expect(page.locator('#refreshChart')).to_be_disabled()
-    buttons=page.locator('.primary-chart-tools button:not(#plotMore)')
+    buttons=page.locator('.primary-chart-tools button:not(#plotMore):not(#floatChartTip)')
     expect(buttons).to_have_count(6)
     assert buttons.evaluate_all("nodes=>nodes.every(n=>n.querySelector('svg')&&n.getAttribute('aria-label')&&n.getAttribute('title'))")
     for w in (1440,800,390):
@@ -271,6 +272,11 @@ def chart_detail(browser, port, errors):
     expect(page.locator('#transportTitle')).to_have_text('推理完成')
     page.locator('#chartWindow').select_option('all')
     page.wait_for_function("document.getElementById('mainChart')._chart?.points.length === 1200")
+    page.locator('#floatChartTip').click()
+    expect(page.locator('#chartTip')).to_be_visible()
+    expect(page.locator('#chartTipValues')).to_contain_text('Index #1200')
+    page.locator('#dockChartTip').click()
+    page.locator('#clearTargetCursor').click()
     page.locator('#chartZoomSelect').click()
     expect(page.locator('#chartZoomSelect')).to_have_attribute('aria-pressed','true')
     main=page.locator('#mainChart')
@@ -289,8 +295,8 @@ def chart_detail(browser, port, errors):
     raw5=page.locator('#featureCanvas4')
     assert raw5.evaluate("el=>el._chart.low===el._chart.points[0].features[4] && el._chart.high===el._chart.points.at(-1).features[4]")
     assert raw5.evaluate("el=>el._chart.t0===document.getElementById('mainChart')._chart.t0 && el._chart.pad.l>20")
-    expect(page.locator('#mainPredLegend')).to_have_text('预测 · SOC')
-    expect(page.locator('#mainTruthLegend')).to_have_text('真值 · SOC')
+    expect(page.locator('#mainPredLegend')).to_have_text('预测值')
+    expect(page.locator('#mainTruthLegend')).to_have_text('真实值')
     expect(page.locator('#extraTargets .legend.pred').first).to_have_text('预测 · SOH')
     assert page.evaluate("""()=>{
       const a=document.querySelector('#mainPredLegend'),b=document.querySelector('#extraTargets .legend.pred');
@@ -301,7 +307,8 @@ def chart_detail(browser, port, errors):
     }""")
     main.press('ArrowLeft')
     expect(page.locator('#targetInspect')).to_contain_text('预测 75 % · 真值 70 % · 误差 +5 百分点')
-    assert page.locator('#targetInspect').bounding_box()['y']+page.locator('#targetInspect').bounding_box()['height']<=main.bounding_box()['y']+1
+    assert page.locator('#targetInspect').bounding_box()['y']>=main.bounding_box()['y']+main.bounding_box()['height']-1
+    page.wait_for_function("document.querySelector('#mainChart')._chart?.h === document.querySelector('#mainChart').clientHeight")
     page.evaluate("globalThis.baselineLayer = document.getElementById('mainChart')._base")
     main.press('ArrowLeft')
     page.wait_for_function("S.cursorRow === document.getElementById('mainChart')._chart.points.at(-3).row")
@@ -371,8 +378,9 @@ def file_pickers_and_raw_view(browser, port, errors):
     page.locator('#inputKind').select_option('raw')
     expect(page.locator('#rawStatus')).to_contain_text('选择原始数据')
     expect(page.locator('#chooseLocalModel')).to_be_hidden()
+    page.locator('#chooseLocalData').click()
     with page.expect_file_chooser() as chooser:
-        page.locator('#chooseLocalData').click()
+        page.locator('#importDataFile').click()
     assert chooser.value.element.get_attribute('id')=='importDataFile'
     cols=['speed','load','ambient','pressure','L5','L6','L7','L8','group']
     body=','.join(cols)+'\n0,-400,101,3,4,5,6,7,A\n10,,201,3,4,5,6,7,B\n20,400,301,3,4,5,6,7,C\n'
@@ -407,14 +415,16 @@ def file_pickers_and_raw_view(browser, port, errors):
     page.locator('#inputKind').select_option('normalized')
     expect(page.locator('#transport')).to_be_visible()
     page.set_viewport_size({'width':1440,'height':850})
+    page.locator('#chooseLocalModel').click()
     with page.expect_file_chooser() as chooser:
-        page.locator('#chooseLocalModel').click()
+        page.locator('#importWeightFile').click()
     assert chooser.value.element.get_attribute('id')=='importWeightFile'
     chooser.value.set_files(dict(name='wrong.pt',mimeType='application/octet-stream',buffer=b'not a browser model'))
     page.locator('#importModelBtn').click()
     expect(page.locator('#importModelResult')).to_contain_text('请选择 .flux.json')
+    page.locator('#chooseLocalModel').click()
     with page.expect_file_chooser() as chooser:
-        page.locator('#chooseLocalModel').click()
+        page.locator('#importWeightFile').click()
     chooser.value.set_files(dict(name='test.flux.json',mimeType='application/json',buffer=json.dumps(fixture()).encode()))
     page.locator('#importModelBtn').click()
     expect(page.locator('#importModelResult')).to_contain_text('已登记')
@@ -435,8 +445,9 @@ def batch_import(browser, port, errors):
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.goto(f'http://127.0.0.1:{port}/')
     expect(page.locator('#weightNote')).to_contain_text('尚未选择模型')
+    page.locator('#chooseLocalData').click()
     with page.expect_file_chooser() as choose:
-        page.locator('#chooseLocalData').click()
+        page.locator('#importDataFile').click()
     assert choose.value.is_multiple()
     csv_ok=b'speed,load,ambient,pressure\n1,2,3,4\n'
     choose.value.set_files([dict(name='first.csv',mimeType='text/csv',buffer=csv_ok),
@@ -452,8 +463,9 @@ def batch_import(browser, port, errors):
     expect(page.locator('#dataSelect option')).to_have_text(['first.csv','second.csv','from-another-folder.csv'])
     page.get_by_role('button',name='移除 bad.json').click()
     expect(page.locator('#dataQueue li')).to_have_count(0)
+    page.locator('#chooseLocalModel').click()
     with page.expect_file_chooser() as choose:
-        page.locator('#chooseLocalModel').click()
+        page.locator('#importWeightFile').click()
     assert choose.value.is_multiple()
     serialized=json.dumps(fixture()).encode()
     choose.value.set_files([dict(name='a.flux.json',mimeType='application/json',buffer=serialized),
@@ -501,17 +513,20 @@ def matching_file_metadata(browser, port, errors):
             path.parent.mkdir()
             path.write_bytes(f'x\n{value}\n'.encode('ascii'))
             os.utime(path,(1700000000,1700000000))
+            page.locator('#chooseLocalData').click()
             with page.expect_file_chooser() as chooser:
-                page.locator('#chooseLocalData').click()
+                page.locator('#importDataFile').click()
             chooser.value.set_files(path)
+        page.locator('#importProcessed').click()
         with page.expect_file_chooser() as chooser:
-            page.locator('#importProcessed').click()
+            page.locator('#importDataFile').click()
         chooser.value.set_files(Path(root)/'first'/'cycle.csv')
         expect(page.locator('#dataQueue li')).to_have_count(1)
         page.locator('#importDataBtn').click()
         expect(page.locator('#importDataResult')).to_contain_text('已登记 1 行')
+        page.locator('#importRaw').click()
         with page.expect_file_chooser() as chooser:
-            page.locator('#importRaw').click()
+            page.locator('#importDataFile').click()
         expect(page.locator('#dataQueue li')).to_have_count(2)
         chooser.value.set_files(Path(root)/'first'/'cycle.csv')
         expect(page.locator('#dataSameName')).to_contain_text('发现同名')
@@ -549,9 +564,112 @@ def online_demo(browser, port, errors):
     expect(page.locator('#rawPage')).to_be_visible()
     page.locator('#inputKind').select_option('normalized')
     expect(page.locator('#pointCounter')).to_have_text('96')
+    expect(page.locator('#readoutTitle')).to_contain_text('目标值')
+    expect(page.locator('#featureCharts')).to_contain_text('特征 A')
+    page.locator('#exitDemo').click()
+    expect(page.locator('#pointCounter')).to_have_text('0')
+    expect(page.locator('#demoCard')).to_be_visible()
+    expect(page.locator('#modelSelect')).to_have_value('')
     page.set_viewport_size({'width':390,'height':844})
     page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
     page.close()
+
+
+def persisted_workspace(pw, port, errors):
+    url=f'http://127.0.0.1:{port}/'
+    def browser_context(folder):
+        return pw.chromium.launch_persistent_context(folder,executable_path=os.getenv('CHROME_EXECUTABLE') or None,
+            args=['--no-sandbox'],viewport={'width':1440,'height':900},reduced_motion='reduce')
+    with TemporaryDirectory() as folder:
+        context=browser_context(folder)
+        page=context.pages[0]
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        # Upgrade a browser with archived results from the previous site release.
+        page.goto(url+'favicon.svg')
+        page.evaluate("""async () => await new Promise(resolve=>{
+            const r=indexedDB.open('FluxScope-browser',1);
+            r.onupgradeneeded=()=>r.result.createObjectStore('runs',{keyPath:'id'});
+            r.onsuccess=()=>{const d=r.result,t=d.transaction('runs','readwrite');
+                t.objectStore('runs').put({id:'RUN_20000101000000000_legacy',status:'completed',request:{model:{name:'旧档案',id:'legacy'},dataset_id:'legacy'},points:[]});
+                t.oncomplete=()=>{d.close();resolve();};};
+        })""")
+        page.goto(url)
+        seen=[];page.on('filechooser',lambda chooser:seen.append(chooser))
+        page.locator('#chooseLocalData').click()
+        expect(page.locator('#assetsPage')).to_be_visible()
+        page.locator('#importRaw').click()
+        expect(page.locator('#importRaw')).to_have_attribute('aria-pressed','true')
+        assert not seen
+        with page.expect_file_chooser() as choose:
+            page.locator('#importDataFile').click()
+        choose.value.set_files(dict(name='raw.csv',mimeType='text/csv',buffer=b'x\n21\n23\n'))
+        page.locator('#importDataBtn').click()
+        expect(page.locator('#importDataResult')).to_contain_text('已登记 2 行')
+        page.locator('#importProcessed').click()
+        upload(page,'#importDataFile','ready.csv','time,probe,Ref\n'+'\n'.join(f'{i},{i},30' for i in range(16)),'text/csv')
+        page.locator('#importDataBtn').click()
+        expect(page.locator('#importDataResult')).to_contain_text('已登记 16 行')
+        upload(page,'#importWeightFile','memo.flux.json',json.dumps(fixture(['sensor'],[dict(id='result',label='Ref')],[28])),'application/json')
+        page.locator('#importModelBtn').click()
+        expect(page.locator('#importModelResult')).to_contain_text('已登记')
+        page.locator('[data-tab=studio]').click()
+        page.locator('#openAdvanced').click()
+        expect(page.locator('#environmentInfo')).to_contain_text('不读取系统中的 Python')
+        page.locator('select[data-feature=sensor]').select_option('probe')
+        page.locator('#closeAdvanced').click()
+        page.locator('#trustedModel').check()
+        page.locator('#startBtn').click()
+        page.wait_for_function("S.points.length>0 && S.active")
+        page.locator('#pauseBtn').click()
+        expect(page.locator('#pauseBtn')).to_contain_text('继续')
+        page.locator('#stopBtn').click()
+        expect(page.locator('#endRunDialog')).to_be_visible()
+        page.get_by_role('button',name='取消',exact=True).click()
+        expect(page.locator('#pauseBtn')).to_contain_text('继续')
+        page.locator('#pauseBtn').click()
+        expect(page.locator('#pauseBtn')).to_contain_text('暂停')
+        page.locator('#stopBtn').click()
+        page.get_by_role('button',name='确认结束').click()
+        expect(page.locator('#transportTitle')).to_contain_text('已结束')
+        expect(page.locator('#pauseBtn')).to_be_disabled()
+        assert 0<int(page.locator('#pointCounter').inner_text())<16
+        blocked=page.evaluate("""async () => (await fetch('/api/control',{body:JSON.stringify({id:S.run,paused:false})})).ok""")
+        assert not blocked
+        page.locator('#speedRange').fill('6')
+        page.locator('#startBtn').click()
+        expect(page.locator('#transportTitle')).to_have_text('推理完成')
+        expect(page.locator('#pointCounter')).to_have_text('16')
+        context.close()
+        context=browser_context(folder)
+        page=context.pages[0]
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        page.goto(url)
+        expect(page.locator('#dataSelect option:checked')).to_have_text('ready.csv')
+        expect(page.locator('#weightSelect option:checked')).to_have_text('memo.flux.json')
+        expect(page.locator('#trustedModel')).not_to_be_checked()
+        page.locator('#openAdvanced').click()
+        expect(page.locator('select[data-feature=sensor]')).to_have_value('probe')
+        page.locator('#closeAdvanced').click()
+        page.locator('[data-tab=history]').click()
+        expect(page.locator('#historyList')).to_contain_text('旧档案')
+        expect(page.locator('[data-load-run]')).to_have_count(3)
+        page.locator('[data-load-run]').first.click()
+        expect(page.locator('#pointCounter')).to_have_text('16')
+        expect(page.locator('#lcdValue')).to_have_text('28')
+        # Restored binary resources support a new run and raw preview, not only image playback.
+        page.locator('#trustedModel').check()
+        page.locator('#speedRange').fill('6')
+        page.locator('#startBtn').click()
+        expect(page.locator('#transportTitle')).to_have_text('推理完成')
+        page.locator('#inputKind').select_option('raw')
+        expect(page.locator('#rawStatus')).to_contain_text('raw.csv')
+        page.wait_for_function("document.querySelector('#rawCanvas0')?._chart?.points.at(-1).features[0]===23")
+        page.locator('[data-tab=assets]').click()
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#clearBrowserResources').click()
+        page.locator('[data-tab=history]').click()
+        expect(page.locator('[data-load-run]')).to_have_count(4)
+        context.close()
 
 
 def main():
@@ -590,7 +708,7 @@ def main():
         page.locator('#closeAdvanced').click()
         expect(page.locator('#featureCharts canvas')).to_have_count(4)
         expect(page.locator('#signalControls')).to_be_hidden()
-        expect(page.locator('#chartHeading')).to_have_text('排气温度 预测轨迹')
+        expect(page.locator('#readoutTitle')).to_have_text('当前预测 · 排气温度')
         expect(page.locator('#featureCharts')).to_contain_text('pressure ← p')
         expect(page.locator('#extraTargets h3')).to_contain_text('能耗 预测轨迹 · kWh')
         page.locator('#trustedModel').check()
@@ -603,11 +721,11 @@ def main():
         expect(page.locator('#targetMetrics0')).to_contain_text('预测 6 kWh')
         expect(page.locator('#rmseValue')).to_have_text('2')
         expect(page.locator('#mainTruthLegend')).to_be_visible()
-        expect(page.locator('#targetTruthSource')).to_have_text('真值列：Temp')
+        expect(page.locator('#mainTruthLegend')).to_be_visible()
         expect(page.locator('#targetTruthLegend0')).to_be_hidden()
         expect(page.locator('#targetSource0')).to_have_text('未绑定真值 · 仅预测')
         page.locator('#targetFocus').select_option('Energy')
-        expect(page.locator('#chartHeading')).to_have_text('能耗 预测轨迹')
+        expect(page.locator('#readoutTitle')).to_have_text('当前预测 · 能耗')
         expect(page.locator('#lcdValue')).to_have_text('6')
         expect(page.locator('#lcdUnit')).to_have_text('kWh')
         expect(page.locator('#rmseValue')).to_have_text('—')
@@ -656,6 +774,7 @@ def main():
         chart_detail(browser, server.server_port, errors)
         for width in (10, 30):
             many_signals(browser, server.server_port, width, errors)
+        persisted_workspace(pw, server.server_port, errors)
         assert not errors,errors
         browser.close()
     server.shutdown()
