@@ -395,3 +395,34 @@ canvas.select-zoom{cursor:crosshair;touch-action:none}
  .compact-studio nav{grid-template-columns:repeat(3,minmax(0,1fr))}
  .compact-studio .nav{min-width:0;justify-content:center;padding:7px 4px}
 }
+
+/* One data-view control, with a dedicated import path for each role. */
+.config-panel .data-view-control{margin:12px 0 6px}
+.prediction-config{display:contents}
+body[data-page=raw] .prediction-config,body[data-page=raw] #openAdvanced{display:none}
+.config-panel .model-note{font-size:12px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.config-panel .model-note.needs-attention,.import-warning{color:#824803;background:#fff0d5;border:1px solid #dfb36d;border-radius:7px}
+[data-theme=dark] .config-panel .model-note.needs-attention,[data-theme=dark] .import-warning{color:#ffe0a8;background:#4b351b;border-color:#8a5e25}
+.config-panel .model-note.needs-attention{padding:7px 9px}
+.import-warning,.role-note{margin:8px 0;padding:7px 9px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.role-note{padding:0}
+.data-import-choice,.demo-actions{display:flex;gap:8px;flex-wrap:wrap}
+.data-import-choice button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+.demo-card{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;flex-wrap:wrap}
+.demo-card p{margin:4px 0 0}
+#studioPage .demo-card:not(.hidden){grid-column:1/-1}
+@media(min-width:951px){
+ .compact-studio #studioPage:has(>.demo-card:not(.hidden)){grid-template-rows:auto minmax(190px,1fr) 90px 172px}
+}
+@media(max-width:950px){
+ .config-panel .data-view-control{grid-column:1/-1}
+ .demo-card{margin-bottom:12px}
+}
+.config-panel .data-note.needs-attention{font-size:12px;color:var(--danger);border-left:2px solid currentColor;padding-left:7px}
+.import-view-link{margin:6px 0 0;padding:5px 9px}
+@media(max-width:950px){
+ .config-panel .prediction-config>.section-label{grid-column:1/-1}
+ .config-panel .prediction-config>.model-note{grid-column:1/-1}
+}
+.duplicate-text{color:#824803}
+[data-theme=dark] .duplicate-text{color:#ffe0a8}

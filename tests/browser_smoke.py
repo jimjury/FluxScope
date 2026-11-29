@@ -360,14 +360,17 @@ def file_pickers_and_raw_view(browser, port, errors):
     page = browser.new_page(viewport={'width':1440,'height':850},accept_downloads=True)
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.goto(f'http://127.0.0.1:{port}/')
-    expect(page.locator('#weightNote')).to_contain_text('还没有模型')
+    expect(page.locator('#weightNote')).to_contain_text('尚未选择模型')
     expect(page.locator('#dataSelect')).to_be_disabled()
-    expect(page.locator('#inputKind option[value="normalized"]')).to_have_text('处理数值')
+    expect(page.locator('#inputKind option[value="normalized"]')).to_contain_text('处理数值')
     expect(page.locator('#transport')).to_be_visible()
-    for tab in ('assets','history','guide','raw'):
+    for tab in ('assets','history','guide'):
         page.locator(f'[data-tab="{tab}"]').click()
         expect(page.locator('#transport')).to_be_hidden()
-    expect(page.locator('#rawStatus')).to_contain_text('选择本地数据文件')
+    page.locator('[data-tab=studio]').click()
+    page.locator('#inputKind').select_option('raw')
+    expect(page.locator('#rawStatus')).to_contain_text('选择原始数据')
+    expect(page.locator('#chooseLocalModel')).to_be_hidden()
     with page.expect_file_chooser() as chooser:
         page.locator('#chooseLocalData').click()
     assert chooser.value.element.get_attribute('id')=='importDataFile'
@@ -378,7 +381,7 @@ def file_pickers_and_raw_view(browser, port, errors):
     page.locator('#importDataBtn').click()
     expect(page.locator('#importDataResult')).to_contain_text('已登记 3 行')
     expect(page.locator('#dataSelect option:checked')).to_have_text('本地原始.csv')
-    page.locator('[data-tab="raw"]').click()
+    page.get_by_role('button',name='查看原始曲线',exact=True).click()
     expect(page.locator('#rawStatus')).to_contain_text('8 个数值列')
     expect(page.locator('#rawCharts canvas')).to_have_count(6)
     page.wait_for_function("document.getElementById('rawCanvas1')._chart?.points.length === 3")
@@ -401,7 +404,7 @@ def file_pickers_and_raw_view(browser, port, errors):
     page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
     expect(page.locator('#transport')).to_be_hidden()
     expect(page.locator('#rawCharts canvas')).to_have_count(1)
-    page.locator('#returnStudio').click()
+    page.locator('#inputKind').select_option('normalized')
     expect(page.locator('#transport')).to_be_visible()
     page.set_viewport_size({'width':1440,'height':850})
     with page.expect_file_chooser() as chooser:
@@ -431,7 +434,7 @@ def batch_import(browser, port, errors):
     page = browser.new_page(viewport={'width':1440,'height':900})
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.goto(f'http://127.0.0.1:{port}/')
-    expect(page.locator('#weightNote')).to_contain_text('还没有模型')
+    expect(page.locator('#weightNote')).to_contain_text('尚未选择模型')
     with page.expect_file_chooser() as choose:
         page.locator('#chooseLocalData').click()
     assert choose.value.is_multiple()
@@ -491,6 +494,7 @@ def matching_file_metadata(browser, port, errors):
     page = browser.new_page()
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.goto(f'http://127.0.0.1:{port}/')
+    page.locator('#inputKind').select_option('raw')
     with TemporaryDirectory() as root:
         for folder,value in [('first','100'),('second','900')]:
             path=Path(root)/folder/'cycle.csv'
@@ -500,15 +504,53 @@ def matching_file_metadata(browser, port, errors):
             with page.expect_file_chooser() as chooser:
                 page.locator('#chooseLocalData').click()
             chooser.value.set_files(path)
-        expect(page.locator('#dataQueue li span')).to_have_text(['cycle.csv','cycle.csv（2）'])
+        with page.expect_file_chooser() as chooser:
+            page.locator('#importProcessed').click()
+        chooser.value.set_files(Path(root)/'first'/'cycle.csv')
+        expect(page.locator('#dataQueue li')).to_have_count(1)
         page.locator('#importDataBtn').click()
-        expect(page.locator('#importDataResult')).to_contain_text('已登记 2 个文件')
+        expect(page.locator('#importDataResult')).to_contain_text('已登记 1 行')
+        with page.expect_file_chooser() as chooser:
+            page.locator('#importRaw').click()
+        expect(page.locator('#dataQueue li')).to_have_count(2)
+        chooser.value.set_files(Path(root)/'first'/'cycle.csv')
+        expect(page.locator('#dataSameName')).to_contain_text('发现同名')
+        expect(page.locator('#dataQueue li')).to_have_count(3)
+        page.locator('#importDataBtn').click()
+        expect(page.locator('#importDataResult')).to_contain_text('已登记 2 个文件，跳过 1 个重复文件')
         expect(page.locator('#dataSelect option')).to_have_text(['cycle.csv','cycle.csv（2）'])
-        page.locator('[data-tab=raw]').click()
+        page.get_by_role('button',name='查看原始曲线',exact=True).click()
         for i in (100,900):
             if i==900:
                 page.locator('#dataSelect').select_option(label='cycle.csv（2）')
             page.wait_for_function('v => document.querySelector("#rawCanvas0")?._chart?.points[0].features[0]===v',arg=i)
+    page.close()
+
+
+def online_demo(browser, port, errors):
+    page = browser.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce')
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    expect(page).to_have_title('FluxScope')
+    expect(page.locator('#demoCard')).to_be_visible()
+    page.locator('#demoRaw').click()
+    expect(page.locator('#inputKind')).to_have_value('raw')
+    expect(page.locator('#rawStatus')).to_contain_text('96 行')
+    expect(page.locator('#rawCharts canvas')).to_have_count(4)
+    expect(page.locator('#transport')).to_be_hidden()
+    page.locator('#inputKind').select_option('normalized')
+    expect(page.locator('#dataSelect option:checked')).to_have_text('示例 · 处理数据')
+    expect(page.locator('#transport')).to_be_visible()
+    page.locator('#demoRun').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    expect(page.locator('#mainTruthLegend')).to_be_visible()
+    assert page.locator('#mainChart').evaluate('c=>new Set(c._chart.points.map(p=>p.prediction)).size')>40
+    page.locator('#inputKind').select_option('raw')
+    expect(page.locator('#rawPage')).to_be_visible()
+    page.locator('#inputKind').select_option('normalized')
+    expect(page.locator('#pointCounter')).to_have_text('96')
+    page.set_viewport_size({'width':390,'height':844})
+    page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
     page.close()
 
 
@@ -608,6 +650,7 @@ def main():
         file_pickers_and_raw_view(browser, server.server_port, errors)
         batch_import(browser, server.server_port, errors)
         matching_file_metadata(browser, server.server_port, errors)
+        online_demo(browser, server.server_port, errors)
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
         chart_detail(browser, server.server_port, errors)

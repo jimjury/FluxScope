@@ -89,6 +89,22 @@
    if(action==='/api/bootstrap')return json({token,version:catalog.version,catalog,
      envs:[{path:'browser',name:'浏览器 CPU · 无需Python',current:true}],settings:{python:'browser'},root:'GitHub Pages · 浏览器本地计算'});
    if(action==='/api/catalog')return json(catalog);
+   if(action==='/api/demo'){
+     const demo={raw:'example-raw',processed:'example-processed',model:'example-model',weight:'example-weights'};
+     if(!catalog.models.some(m=>m.id===demo.model)){
+       const raw='demo/raw.csv',prepared='demo/processed.csv',modelPath='demo/model.flux.json';
+       const [observed,input,spec]=await Promise.all([table(raw),table(prepared),asset(modelPath).then(JSON.parse)]);
+       const sample=(id,name,kind,path,rows)=>({id,name,dataset:'demo',dataset_name:'示例数据',
+         kind,path,rows:rows.length,columns:Object.keys(rows[0]),time:'time',temperature:'',condition:'',warmup:0});
+       catalog.datasets.push(sample(demo.raw,'示例 · 原始观测','raw',raw,observed),
+         sample(demo.processed,'示例 · 处理数据','normalized',prepared,input));
+       catalog.models.push({id:demo.model,name:'示例 · 趋势预测',architecture:'GRU',adapter:'builtin',
+         features:spec.features,outputs:spec.outputs});
+       catalog.weights.push({id:demo.weight,model_id:demo.model,name:'示例权重',collection:'示例模型',
+         dataset:'demo',condition:'',temperature:'',warmup:0,path:modelPath});
+     }
+     return json(demo);
+   }
    if(action==='/api/envs')return json({envs:[{path:'browser',name:'浏览器 CPU',current:true}]});
    if(action==='/api/probe')return json({python:'browser',version:'浏览器模式',cuda:false,packages:{GRU:'内置JavaScript / Web Worker'}});
    if(action==='/api/preview'){
@@ -223,7 +239,7 @@
    document.getElementById('scanEnvs').hidden=true;
    document.getElementById('probeBtn').hidden=true;
    document.getElementById('envSelect').parentElement.firstChild.textContent='运行位置';
-   document.getElementById('inputKind').title='处理数值按文件值使用，不再次归一化';
+   document.getElementById('inputKind').title='切换预览原始曲线或使用处理数据预测';
    document.getElementById('assetIntro').textContent='一次可选多个文件。刷新页面后需重新登记。';
    document.getElementById('dataImportHelp').textContent='支持 CSV、TSV、JSON / JSONL。';
    document.getElementById('modelImportHelp').textContent='在线版从 .flux.json 读取兼容 GRU 模型。其他结构请用本地版。';
@@ -232,7 +248,7 @@
    initialize().then(c=>{
      if(!c.weights.length){
        document.getElementById('chartEmpty').querySelector('b').textContent='导入数据和模型后开始';
-       document.getElementById('chartEmpty').querySelector('span').textContent='可从左侧选择本地数据文件和模型';
+       document.getElementById('chartEmpty').querySelector('span').textContent='可用上方示例，或从左侧导入自己的文件';
      }
    });
  });
