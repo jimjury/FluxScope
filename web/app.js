@@ -97,6 +97,7 @@ function options(el, rows, value, blank) {
 }
 function showTab(tab) {
   S.tab=tab;
+  document.body.dataset.page=tab;
   for(const name of ['studio','raw','assets','history','guide'])$(name+'Page').classList.toggle('hidden',name!==tab);
   document.querySelectorAll('.nav').forEach(b=>{
     const active=b.dataset.tab===tab;
@@ -637,7 +638,7 @@ async function start() {
   try{
     const result=await api('/api/start',body);S.run=result.id;S.active=true;S.paused=false;
     $('pauseBtn').textContent='Ⅱ 暂停';log('运行 '+result.id+'；'+selectedWeight().name);
-    if(!['GRU','LSTM','BiLSTM'].includes(S.runModel.architecture))log('此模型采用截至当前的完整前缀重算，长序列计算量会增长。');
+    if(S.runModel.adapter==='builtin'&&['CNN','TCN','Transformer'].includes(S.runModel.architecture))log('此模型按当前历史前缀计算，长序列可能更慢。');
     poll(result.id);
   }catch(e){lockControls(false);setStatus('failed');throw e;}
 }
@@ -710,9 +711,12 @@ function renderLibrary(){
     const select=document.createElement('select');select.id='importExistingModel';
     label.append(select);$('importModelName').parentElement.before(label);
     select.onchange=()=>{
+      refreshImportFields();
       const m=S.catalog.models.find(x=>x.id===select.value);if(!m)return;
       $('importFeatures').value=m.features.join(',');$('importAdapter').value=m.adapter;
-      $('importArchitecture').value=m.architecture||'GRU';$('importOutputFactor').value=m.output_factor;
+      if(m.adapter==='builtin')$('importArchitecture').value=m.architecture||'GRU';
+      else $('customArchitecture').value=m.architecture||'';
+      $('importOutputFactor').value=m.output_factor??1;
       $('importOutputUnit').value=m.output_unit||'';$('importOutputName').value=m.output_name||'';
     };
     const archiveButton=document.createElement('button');archiveButton.id='archiveImportedWeight';archiveButton.className='secondary full';archiveButton.textContent='归档左侧当前选中的用户权重配置';
@@ -724,6 +728,7 @@ function renderLibrary(){
     });
   }
   options($('importExistingModel'),S.catalog.models,$('importExistingModel').value,'新建模型定义');
+  refreshImportFields();
   $('libraryStats').innerHTML='<div>'+S.catalog.models.length+'<small>模型定义</small></div><div>'+S.catalog.weights.length+'<small>权重配置</small></div><div>'+S.catalog.datasets.length+'<small>数据文件</small></div>';
   const groups={};for(const w of S.catalog.weights.filter(visibleWeight))groups[w.collection]=(groups[w.collection]||0)+1;
   $('libraryTable').innerHTML='<thead><tr><th>权重分组</th><th>配置数量</th><th>文件管理</th></tr></thead><tbody>'+Object.entries(groups).map(([name,n])=>'<tr><td>'+esc(displayName(name))+'</td><td>'+n+'</td><td>SHA256去重</td></tr>').join('')+'</tbody>';
@@ -770,19 +775,144 @@ async function upload(file){
   const response=await fetch('/api/upload?name='+encodeURIComponent(file.name),{method:'POST',headers:{'X-Flux-Token':S.token},body:file});
   const value=await response.json();if(!response.ok)throw new Error(value.error);return value;
 }
-async function importData(){
-  const btn=$('importDataBtn'),status=$('importDataResult');btn.disabled=true;status.classList.remove('error-text');status.textContent='正在读取文件并检查…';
+const importQueues={data:[],model:[]};
+const queueCard={data:'importDataCard',model:'importModelCard'};
+const uploadInput={data:'importDataFile',model:'importWeightFile'};
+const manifestFile=f=>/\.flux\.json$/i.test(f.name);
+function refreshImportFields(){
+  const n=importQueues.data.length;
+  $('dataNameField').hidden=n>1;
+  $('importDataBtn').textContent=n>1?'检查并登记 '+n+' 个文件':'检查并登记';
+  const online=S.browserEdition||document.body.classList.contains('browser-edition');
+  const models=importQueues.model, allManifests=models.length>0&&models.every(item=>manifestFile(item.file));
+  const auto=online||allManifests;
+  const existing=!auto&&!!$('importExistingModel')?.value, adapter=$('importAdapter').value;
+  if($('importExistingModel'))$('importExistingModel').parentElement.hidden=auto;
+  $('modelNameField').hidden=auto&&models.length>1||existing;
+  $('adapterField').hidden=auto||existing;
+  $('architectureField').hidden=auto||existing||adapter!=='builtin';
+  $('customArchitectureField').hidden=auto||existing||adapter==='builtin';
+  $('importFeatures').parentElement.hidden=auto||existing;
+  $('importPluginFile').parentElement.hidden=auto||existing||adapter!=='python';
+  $('legacyOutputFields').classList.toggle('hidden',auto||existing);
+  $('outputSchema').hidden=auto||existing;
+  $('importWarmup').parentElement.hidden=auto||existing;
+  const hint=$('modelSchemaHint');
+  hint.hidden=auto||existing;
+  hint.textContent=adapter==='builtin'&&['BiLSTM','CNN','TCN','Transformer'].includes($('importArchitecture').value)?
+    '此内置结构只匹配兼容权重，需 3 个输入、1 个输出。其他结构请用导出模型或适配器。':
+    '按已训练模型填写特征与输出。多个同结构权重会登记到同一模型。';
+  $('importModelBtn').textContent=models.length>1?'登记 '+models.length+' 个文件':'登记模型与权重';
+}
+function renderImportQueue(kind){
+  const list=$(kind+'Queue'),items=importQueues[kind];
+  list.replaceChildren();
+  for(const [i,item] of items.entries()){
+    const row=document.createElement('li'),label=document.createElement('span'),remove=document.createElement('button');
+    label.textContent=item.file.name;
+    remove.type='button';remove.className='secondary';remove.textContent='移除';
+    remove.setAttribute('aria-label','移除 '+item.file.name);
+    remove.disabled=!!S.importing;
+    remove.onclick=()=>{
+      if(S.importing)return;
+      items.splice(i,1);
+      $(uploadInput[kind]).value='';
+      renderImportQueue(kind);
+      (list.querySelectorAll('button')[Math.min(i,items.length-1)]||$(uploadInput[kind])).focus();
+    };
+    row.append(label,remove);list.append(row);
+  }
+  refreshImportFields();
+}
+function queueFiles(kind,files){
+  if(S.importing)return;
+  // A new selection extends the queue, even when it is from another directory.
+  for(const file of files){
+    if(!importQueues[kind].some(item=>item.file.name===file.name&&item.file.size===file.size&&item.file.lastModified===file.lastModified))
+      importQueues[kind].push({file});
+  }
+  renderImportQueue(kind);
+}
+function bindImportQueues(){
+  for(const kind of ['data','model']){
+    const input=$(uploadInput[kind]);
+    input.onchange=()=>queueFiles(kind,input.files);
+    // Reset the native selection so choosing the same disk file after dismissal or removal still fires change.
+    input.addEventListener('click',()=>{if(!S.importing)input.value='';});
+    const drop=kind==='data'?input.closest('.dropzone'):$(queueCard.model);
+    drop.addEventListener('dragover',e=>{
+      if(!Array.from(e.dataTransfer.types).includes('Files'))return;
+      e.preventDefault();e.dataTransfer.dropEffect=S.importing?'none':'copy';
+      if(!S.importing)drop.classList.add('is-over');
+    });
+    drop.addEventListener('dragleave',e=>{if(!drop.contains(e.relatedTarget))drop.classList.remove('is-over');});
+    drop.addEventListener('drop',e=>{
+      if(!e.dataTransfer.files.length)return;
+      e.preventDefault();drop.classList.remove('is-over');
+      queueFiles(kind,e.dataTransfer.files);
+    });
+  }
+  $('importAdapter').onchange=refreshImportFields;
+  $('importArchitecture').onchange=refreshImportFields;
+}
+function summaryForBatch(kind,ok,bad,report){
+  const status=$('import'+(kind==='data'?'Data':'Model')+'Result');
+  status.replaceChildren();
+  status.classList.toggle('error-text',!ok.length&&!!bad.length);
+  if(ok.length===1&&!bad.length)status.textContent=report(ok[0]);
+  else {
+    status.textContent='已登记 '+ok.length+' 个文件'+(bad.length?'，'+bad.length+' 个未登记（保留待处理）':'');
+    const list=document.createElement('ul');list.className='import-details';
+    for(const row of [...ok.map(value=>[value.item.file.name+'：'+report(value),false]),
+                      ...bad.map(value=>[value.item.file.name+'：'+value.message,true])]){
+      const li=document.createElement('li');li.textContent=row[0];li.classList.toggle('error-text',row[1]);list.append(li);
+    }
+    if(list.childElementCount)status.append(list);
+  }
+  toast(ok.length?(bad.length?'部分文件已登记，失败项可单独重试。':'文件已登记。'):'没有文件登记成功，请查看各项提示。',!ok.length);
+}
+async function runImportBatch(kind,process,finish,report){
+  const items=importQueues[kind],status=$('import'+(kind==='data'?'Data':'Model')+'Result');
+  if(S.importing)return;
+  if(!items.length){status.textContent='请先选择文件。';status.classList.add('error-text');return;}
+  const ok=[],bad=[];
+  const controls=[...document.querySelectorAll('#importDataCard input,#importDataCard select,#importDataCard button,#importModelCard input,#importModelCard select,#importModelCard button,#chooseLocalData,#chooseLocalModel,#startBtn')];
+  const disabled=controls.map(el=>el.disabled);
+  S.importing=true;controls.forEach(el=>el.disabled=true);
+  status.classList.remove('error-text');
   try{
-    const f=await upload($('importDataFile').files[0]);
-    const format={sheet:$('importSheet').value,array_key:$('arrayKey').value,array_columns:$('arrayColumns').value};
-    const p=await api('/api/preview',{python:python(),data_path:f.path,format});
-    const d=await api('/api/import-data',{path:f.path,name:$('importDataName').value||f.name,kind:$('importDataKind').value,columns:p.columns,rows:p.rows,numeric:p.numeric,format});
-    S.catalog=await api('/api/catalog');refreshDatasetGroups('custom');$('inputKind').value=d.kind;renderDatasets(d.id,false);
-    const flagged=Object.entries(p.numeric??{}).filter(([,v])=>v.missing_rows>0).map(([k,v])=>k+'（'+v.missing_rows+' 条）');
-    const warning=flagged.length?' 检测到空白或非数值：'+flagged.join('、')+'。推理前会检查所选列。':'';
-    $('importDataResult').textContent='已登记 '+p.rows+' 行；列：'+p.columns.join(' / ')+'。'+warning;
-    toast(flagged.length?'数据已导入，部分列有空白或非数值，请查看导入提示。':'数据已导入，可在左侧设置列映射或查看原始数值。');
-  }catch(error){status.textContent=error.message;status.classList.add('error-text');throw error;}finally{btn.disabled=false;}
+    for(const [i,item] of items.entries()){
+      status.textContent='正在检查 '+(i+1)+' / '+items.length+'：'+item.file.name;
+      try{ok.push({item,...await process(item)});}catch(e){bad.push({item,message:e.message});}
+    }
+    importQueues[kind]=bad.map(v=>v.item);
+    $(uploadInput[kind]).value='';
+    summaryForBatch(kind,ok,bad,report);
+    if(ok.length){
+      S.catalog=await api('/api/catalog');
+      finish(ok,bad);renderLibrary();
+      $('assetCount').textContent=S.catalog.weights.length+' 套配置';
+    }
+  }finally{
+    S.importing=false;
+    controls.forEach((el,i)=>{if(el.id!=='startBtn')el.disabled=disabled[i];});
+    $('startBtn').disabled=S.active||!!mappingError();
+    renderImportQueue('data');renderImportQueue('model');
+  }
+}
+async function importData(){
+  const format={sheet:$('importSheet').value,array_key:$('arrayKey').value,array_columns:$('arrayColumns').value};
+  const interpreter=python(),kind=$('importDataKind').value,name=importQueues.data.length===1?$('importDataName').value.trim():'';
+  await runImportBatch('data',async item=>{
+    item.upload??=await upload(item.file);
+    const f=item.upload,p=await api('/api/preview',{python:interpreter,data_path:f.path,format});
+    const d=await api('/api/import-data',{path:f.path,name:name||f.name,kind,columns:p.columns,rows:p.rows,numeric:p.numeric,format});
+    const flagged=Object.entries(p.numeric??{}).filter(([,v])=>v.numeric_rows>0&&v.missing_rows>0).map(([k,v])=>k+'（'+v.missing_rows+' 条）');
+    return {d,warning:flagged.length?'；部分数值列需检查：'+flagged.join('、'):'',rows:p.rows};
+  },([{d}])=>{
+    if(S.active)return;
+    refreshDatasetGroups('custom');$('inputKind').value=d.kind;renderDatasets(d.id);
+  },value=>'已登记 '+value.rows+' 行'+value.warning);
 }
 function addOutput(){
   const row=document.createElement('div');row.className='output-row';
@@ -801,21 +931,37 @@ function modelOutputs(){
   return rows;
 }
 async function importModel(){
-  const btn=$('importModelBtn'),status=$('importModelResult');btn.disabled=true;status.classList.remove('error-text');status.textContent='正在读取模型文件…';
-  try{
-    const file=$('importWeightFile').files[0],fromManifest=/\.flux\.json$/i.test(file?.name||'');
-    if(S.browserEdition&&file&&!/\.json$/i.test(file.name))throw new Error('在线版请选择 .flux.json。使用原始权重或 ONNX 时请启动本地版。');
-    const outputs=fromManifest?[]:modelOutputs();
-    const w=await upload(file);
-    const plugin=$('importPluginFile').files[0]?await upload($('importPluginFile').files[0]):null;
-    const scaler=$('importScalerFile').files[0]?await upload($('importScalerFile').files[0]):null;
-    const existing=S.catalog.models.find(x=>x.id===$('importExistingModel').value);
-    const result=await api('/api/import-model',{existing_model_id:fromManifest?'':$('importExistingModel').value,name:$('importModelName').value,adapter:$('importAdapter').value,architecture:$('importArchitecture').value,
-      features:existing?existing.features.join(','):$('importFeatures').value,weight_path:w.path,plugin_path:plugin?.path||existing?.plugin_path,scaler_path:scaler?.path,
-      output_name:$('importOutputName').value.trim(),output_factor:Number($('importOutputFactor').value),output_unit:$('importOutputUnit').value,warmup:Number($('importWarmup').value),...(outputs.length&&!existing?{outputs}:{})});
-    S.catalog=await api('/api/catalog');renderModels(result.model.id);renderCollections('用户导入');renderWeights(result.weight.id);renderLibrary();
-    $('importModelResult').textContent='已登记 '+result.model.name+'。首次运行前需确认信任导入文件。';toast('模型和权重已加入资源库。');
-  }catch(error){status.textContent=error.message;status.classList.add('error-text');throw error;}finally{btn.disabled=false;}
+  const files=importQueues.model, online=S.browserEdition;
+  const declared=S.catalog.models.find(x=>x.id===$('importExistingModel').value);
+  const adapter=declared?.adapter||$('importAdapter').value;
+  const architecture=declared?.architecture||(adapter==='builtin'?$('importArchitecture').value:$('customArchitecture').value.trim());
+  const config={name:$('importModelName').value.trim(),adapter,architecture,features:declared?declared.features.join(','):$('importFeatures').value,
+    output_name:$('importOutputName').value.trim(),output_factor:Number($('importOutputFactor').value),
+    output_unit:$('importOutputUnit').value,warmup:Number($('importWarmup').value)};
+  let shared=declared?.id||'', plugin, scaler;
+  const pluginFile=$('importPluginFile').files[0],scalerFile=$('importScalerFile').files[0];
+  await runImportBatch('model',async item=>{
+    const f=item.file, isManifest=manifestFile(f)||online;
+    if(online&&!/\.json$/i.test(f.name))throw Error('在线版请选择 .flux.json；其他格式请用本地版。');
+    const outputs=isManifest||shared?[]:modelOutputs();
+    if(!isManifest&&adapter==='python'&&!declared?.plugin_path&&!pluginFile)throw Error('请选择与本批权重匹配的 Python 适配器。');
+    if(!isManifest&&adapter==='python'&&!declared?.plugin_path&&pluginFile)plugin??=await upload(pluginFile);
+    if(scalerFile)scaler??=await upload(scalerFile);
+    item.upload??=await upload(f);
+    const body=isManifest?{name:files.length===1?config.name:'',adapter:'builtin',architecture:'GRU'}:
+      {...config,existing_model_id:shared,plugin_path:declared?.plugin_path||plugin?.path,...(outputs.length?{outputs}:{})};
+    const result=await api('/api/import-model',{...body,weight_path:item.upload.path,scaler_path:scaler?.path});
+    if(!isManifest)shared=result.model.id;
+    return {result};
+  },([{result}],bad)=>{
+    if(!S.active){
+      renderModels(result.model.id);renderCollections('用户导入');renderWeights(result.weight.id);
+    }
+    if(shared&&bad.some(x=>!manifestFile(x.item.file))&&!online){
+      // Retrying the pending files may continue the group rather than creating a duplicate definition.
+      renderLibrary();$('importExistingModel').value=shared;refreshImportFields();
+    }
+  },value=>'已登记 '+value.result.model.name);
 }
 function drawCanvas(canvas, points, series, small=false,axisTitle='',signalCompare=false,axis=dataAxis(),config={}){
   if(!canvas||!canvas.clientWidth)return;
@@ -1176,6 +1322,7 @@ function bind(){
   document.querySelector('.page-heading').remove();
   document.querySelectorAll('.section-label').forEach(el=>{if(el.textContent.includes('03 /'))el.remove();});
   document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+  bindImportQueues();
   $('goImport').onclick=()=>showTab('assets');
   const chooseFile=(card,id)=>{
     showTab('assets');
@@ -1185,7 +1332,7 @@ function bind(){
     file.click(); // Synchronous click retains the navigation button's user activation.
   };
   $('chooseLocalData').onclick=()=>{
-    $('importDataKind').value=$('inputKind').value;
+    if(!importQueues.data.length)$('importDataKind').value=$('inputKind').value;
     chooseFile('importDataCard','importDataFile');
   };
   $('chooseLocalModel').onclick=()=>chooseFile('importModelCard','importWeightFile');
@@ -1206,11 +1353,6 @@ function bind(){
   };
   $('timeColumn').onchange=()=>{bindOutputOptions(currentTargets(true));handleMappingState();};
   $('addOutput').onclick=addOutput;
-  $('importWeightFile').onchange=()=>{
-    if(S.browserEdition)return;
-    const manifest=/\.flux\.json$/i.test($('importWeightFile').files[0]?.name||'');
-    $('modelSchemaHint').textContent=manifest?'此文件的输入、输出、单位和倍率会自动读取。':'按模型实际结构声明输入和输出。真值绑定不会改变模型输出。';
-  };
   $('envSelect').onchange=()=>{$('pythonPath').value=$('envSelect').value;$('probeResult').textContent='';};
   $('startBtn').onclick=guard(start);
   $('pauseBtn').onclick=guard(async()=>{S.paused=!S.paused;await control({paused:S.paused});$('pauseBtn').textContent=S.paused?'▶ 继续':'Ⅱ 暂停';setStatus(S.paused?'paused':'running');log(S.paused?'已暂停；隐藏状态保留。':'继续当前序列。');});

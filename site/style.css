@@ -358,3 +358,40 @@ canvas.select-zoom{cursor:crosshair;touch-action:none}
  .compact-studio nav{flex-wrap:wrap}
  .compact-studio .raw-charts .feature-chart canvas{height:135px}
 }
+
+/* Compact registration panels and an explicit queue for multi-file selection. */
+#assetsPage .asset-grid{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0}
+#assetsPage .form-card{padding:16px;margin-bottom:0}
+#assetsPage .dropzone{margin:10px 0;padding:10px}
+#assetsPage .dropzone input{margin:5px auto}
+#assetsPage .dropzone.is-over{outline:2px solid var(--accent)}
+#assetsPage .page-intro{margin-bottom:12px}
+#assetsPage .two:has(>label[hidden]){grid-template-columns:minmax(0,1fr)}
+#assetsPage .two:has(>label:not([hidden])~label:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+.import-queue{margin:8px 0;padding:0;max-height:190px;overflow:auto}
+.import-queue:empty{display:none}
+.import-queue li{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);font-size:11px}
+.import-queue li span{flex:1;min-width:0;overflow-wrap:anywhere}
+.import-queue li button{padding:3px 8px}
+.import-queue li.is-muted{color:var(--muted)}
+.import-details{margin:6px 0 0;padding-left:17px;max-height:180px;overflow:auto}
+#guidePage .guide-grid{gap:12px;margin-top:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#guidePage .form-card{padding:16px}
+#guidePage .guide-number{display:inline-block;color:var(--accent);font-size:15px;margin-right:7px}
+#guidePage .guide-number+h2{display:inline}
+#guidePage pre{margin-bottom:8px}
+@media(max-width:650px){
+ #assetsPage .asset-grid,#guidePage .guide-grid{grid-template-columns:1fr}
+}
+
+#assetsPage #importModelCard.is-over{outline:2px solid var(--accent)}
+#assetsPage .two:not(:has(>label:not([hidden]))){display:none}
+#historyPage .page-intro{margin:5px 0 12px}
+@media(max-width:950px){
+ body[data-page=assets] .config-panel,body[data-page=history] .config-panel,body[data-page=guide] .config-panel{display:none}
+ .compact-studio nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+@media(max-width:540px){
+ .compact-studio nav{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .compact-studio .nav{min-width:0;justify-content:center;padding:7px 4px}
+}

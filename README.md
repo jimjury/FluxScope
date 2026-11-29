@@ -2,7 +2,7 @@
 
 本地与浏览器推理观测台：逐点预测、动态曲线、真实值对照、RMSE/MAE、暂停与回放速度、运行记录和结果导出。
 
-**[在线运行](https://jimjury.github.io/FluxScope/)** · **[下载本地版](https://github.com/jimjury/FluxScope/releases/latest)**
+**[在线运行](https://jimjury.github.io/FluxScope/)** · **[下载本地版](https://github.com/jimjury/FluxScope/archive/refs/heads/main.zip)**
 
 ## 在线版
 
@@ -12,7 +12,7 @@ GitHub Pages不运行Python、Conda、CUDA或任意Python适配器。在线版�
 
 ## 本地版
 
-下载Release解压，在文件夹执行：
+下载最新版源码包并解压，在文件夹执行：
 
     python -m pip install -r requirements.txt
     python main.py serve
@@ -25,7 +25,7 @@ Windows也可双击START.cmd。浏览器打开终端显示的本机地址，界�
 
 当前公开仓库只含应用源码与空资源登记，不预装实验权重、scaler或测试数据。运行日志、历史归档、个人环境设置和133MB本机完整资源包均不上传。
 
-在侧栏点「选择本地数据文件…」或「选择本地模型 / 权重…」，从任意可访问的本机文件夹选文件，再在「资源与扩展」检查并登记。下拉菜单只列已登记资源；不需要输入 Windows 路径。在线版导入的资源在本页面会话中使用，刷新后须重新导入，文件不会发送到 GitHub 服务器。Conda、PyTorch 及其他模型格式请使用本地版。
+在侧栏点「选择本地数据文件…」或「选择本地模型 / 权重…」，从任意可访问的文件夹一次选多个文件，也可分几次加入待登记列表；在「资源与扩展」统一检查并登记。成功项入库，失败项保留供重试。下拉菜单只列已登记资源；不需要输入 Windows 路径。在线版导入的资源在本页面会话中使用，刷新后须重新导入，文件不会发送到 GitHub 服务器。Conda、PyTorch 及其他模型格式请使用本地版。
 
 「处理数值」表示按文件中的值输入，不再应用 scaler。「原始数值」页可直接查看所选文件里每个数值列的曲线，不需模型或运行。预览最多取文件前 2,000 条，宽表可能更少，页面会标明实际范围；缺值留断点。推理控制仅在「推理观测台」。
 
@@ -47,7 +47,7 @@ Windows也可双击START.cmd。浏览器打开终端显示的本机地址，界�
 
     python tools/export_browser_model.py my_model.pt my_model.flux.json --scaler scaler.json
 
-在线资源页选择GRU并上传.flux.json。其他结构、多输入或Python代码用本地版，见[模型接入](docs/MODEL_ADAPTERS.md)。
+在线资源页从兼容的 .flux.json 读取模型声明（支持多输入和声明的多输出）。本地版可批量登记同结构权重，并用 TorchScript、ONNX 或 Python 适配器接入其他结构；数据文件只决定列映射，不能决定模型结构。见[模型接入](docs/MODEL_ADAPTERS.md)。
 
 ## 目录
 

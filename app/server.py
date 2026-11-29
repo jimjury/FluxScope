@@ -340,6 +340,11 @@ class Handler(BaseHTTPRequestHandler):
                         if existing:
                             raise ValueError('自带声明的 .flux.json 请用「新建模型定义」自动登记。')
                         adapter = 'builtin'
+                    arch = 'GRU' if manifest is not None else (
+                        existing.get('architecture') if existing else body.get('architecture', 'GRU' if adapter == 'builtin' else ''))
+                    arch = (str(arch or '').strip() or {'onnx': 'ONNX', 'torchscript': 'TorchScript', 'python': '自定义'}.get(adapter, 'GRU'))
+                    if adapter == 'builtin' and arch not in {'GRU', 'LSTM', 'BiLSTM', 'CNN', 'TCN', 'Transformer'}:
+                        raise ValueError('未内置此架构。请改用 TorchScript、ONNX 或 Python 适配器。')
                     features = (manifest.get('features') if manifest is not None else existing['features'] if existing
                                 else [s.strip() for s in body.get('features', '').split(',') if s.strip()])
                     input_columns({'features': features}, {})
@@ -351,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError('Scaler needs nonzero scale and offset for every feature')
                     mid = existing['id'] if existing else 'custom_' + uid()
                     m = existing or {'id': mid, 'name': body.get('name') or p.stem, 'adapter': adapter,
-                         'architecture': 'GRU' if manifest is not None else body.get('architecture', 'GRU'), 'features': features,
+                         'architecture': arch, 'features': features,
                          'output_factor': (manifest if manifest is not None else body).get('output_factor', 1),
                          'output_unit': (manifest if manifest is not None else body).get('output_unit', ''),
                          'output_name': (manifest if manifest is not None else body).get('output_name') or '',
@@ -369,6 +374,8 @@ class Handler(BaseHTTPRequestHandler):
                                              'unit': m['output_unit'], 'factor': m['output_factor']}]
                             m['outputs'] = output_specs(m)
                         specs = output_specs(m)
+                        if adapter == 'builtin' and arch not in {'GRU', 'LSTM'} and (len(features) != 3 or len(specs) != 1):
+                            raise ValueError('此内置结构要求 3 个输入、1 个输出。其他维度请使用导出模型或适配器。')
                         if manifest is not None:
                             tensors = manifest.get('tensors', {})
                             if (tensors.get('proj.0.weight', {}).get('shape', [None, None])[-1] != len(features)

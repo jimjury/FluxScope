@@ -137,12 +137,13 @@
          return (o.label!=null&&(typeof o.label!=='string'||!o.label.trim()))||(o.unit!=null&&typeof o.unit!=='string')||!Number.isFinite(numericCell(o.factor??1))||numericCell(o.factor??1)===0;
        }))throw Error('输出声明格式无效');
      }
-     const m={id:'custom_'+id(),name:body.name||'导入GRU',architecture:'GRU',adapter:'builtin',
+     const fileName=uploads.get(body.weight_path)?.name||'导入模型';
+     const m={id:'custom_'+id(),name:body.name||fileName.replace(/(?:\.flux)?\.json$/i,''),architecture:'GRU',adapter:'builtin',
        features,output_name:value.output_name,output_factor:value.output_factor,output_unit:value.output_unit,
        ...(explicit?{outputs:value.outputs}:{}),imported:true};
      const scalerPath='library/imported/'+id()+'/scaler.json';
      if(value.scaler)uploads.set(scalerPath,{text:JSON.stringify(value.scaler)});
-     const w={id:'weight_'+id(),model_id:m.id,name:'导入权重',collection:'用户导入',path:body.weight_path,dataset:'custom',
+     const w={id:'weight_'+id(),model_id:m.id,name:fileName,collection:'用户导入',path:body.weight_path,dataset:'custom',
        temperature:'',condition:'',warmup:value.warmup||0,scaler:body.scaler_path||(value.scaler?scalerPath:null),imported:true};
      catalog.models.push(m);catalog.weights.push(w);return json({model:m,weight:w});
    }
@@ -214,14 +215,8 @@
  document.addEventListener('DOMContentLoaded',()=>{
    const badge=document.querySelector('.connection');badge.innerHTML='<i></i> 浏览器推理';badge.title='GRU在当前浏览器计算，无Python后台';
    const download=document.getElementById('exportPackage');download.textContent='下载本地版';
-   download.onclick=()=>window.open('https://github.com/jimjury/FluxScope/releases/latest','_blank','noopener');
-   const card=document.createElement('p');card.className='hint';card.textContent='在线版：CSV/JSON数据与FluxScope GRU。Conda、Python适配器和完整模型库请下载本地版。';
-   document.getElementById('assetsPage').prepend(card);
-   for(const k of ['importFeatures','importOutputName','importOutputFactor','importOutputUnit','importWarmup'])document.getElementById(k).parentElement.hidden=true;
-   document.getElementById('outputSchema').hidden=true;
-   document.getElementById('modelSchemaHint').textContent='输入、输出、单位和倍率从 .flux.json 读取，不从 CSV 猜测。';
-   const adapter=document.getElementById('importAdapter');for(const o of adapter.options)o.disabled=o.value!=='builtin';
-   const architecture=document.getElementById('importArchitecture');for(const o of architecture.options)o.disabled=o.value!=='GRU';
+   download.onclick=()=>window.open('https://github.com/jimjury/FluxScope/archive/refs/heads/main.zip','_blank','noopener');
+   document.body.classList.add('browser-edition');
    document.getElementById('importWeightFile').accept='.json';
    document.getElementById('importDataFile').accept='.csv,.tsv,.txt,.json,.jsonl,.ndjson';
    for(const id of ['importPluginFile','pythonPath','deviceSelect','threads']){document.getElementById(id).disabled=true;document.getElementById(id).parentElement.hidden=true;}
@@ -229,16 +224,15 @@
    document.getElementById('probeBtn').hidden=true;
    document.getElementById('envSelect').parentElement.firstChild.textContent='运行位置';
    document.getElementById('inputKind').title='处理数值按文件值使用，不再次归一化';
-   document.getElementById('assetIntro').textContent='在线版不预装实验数据或权重。导入的资源在本页面会话中可用，刷新后需重新导入。';
-   document.getElementById('dataImportHelp').textContent='选择本机的 CSV、TSV 或 JSON / JSONL 文件。文件在当前浏览器处理，不上传至 GitHub。Excel 等格式请用本地版。';
-   document.getElementById('modelImportHelp').textContent='请选择 FluxScope 导出的 GRU 模型（.flux.json）。.pt、.pth、ONNX 或 Python 适配器请用本地版。';
+   document.getElementById('assetIntro').textContent='一次可选多个文件。刷新页面后需重新登记。';
+   document.getElementById('dataImportHelp').textContent='支持 CSV、TSV、JSON / JSONL。';
+   document.getElementById('modelImportHelp').textContent='在线版从 .flux.json 读取兼容 GRU 模型。其他结构请用本地版。';
    document.getElementById('importWeightFile').parentElement.firstChild.textContent='浏览器模型（.flux.json）';
    for(const id of ['importSheet','arrayKey','arrayColumns'])document.getElementById(id).parentElement.hidden=true;
    initialize().then(c=>{
      if(!c.weights.length){
        document.getElementById('chartEmpty').querySelector('b').textContent='导入数据和模型后开始';
        document.getElementById('chartEmpty').querySelector('span').textContent='可从左侧选择本地数据文件和模型';
-       card.textContent='此公开版不预装实验资产。请导入自己的CSV/JSON和.flux.json模型；文件只在当前浏览器处理。';
      }
    });
  });

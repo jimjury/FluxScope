@@ -426,6 +426,66 @@ def file_pickers_and_raw_view(browser, port, errors):
     page.close()
 
 
+def batch_import(browser, port, errors):
+    page = browser.new_page(viewport={'width':1440,'height':900})
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    expect(page.locator('#weightNote')).to_contain_text('还没有模型')
+    with page.expect_file_chooser() as choose:
+        page.locator('#chooseLocalData').click()
+    assert choose.value.is_multiple()
+    csv_ok=b'speed,load,ambient,pressure\n1,2,3,4\n'
+    choose.value.set_files([dict(name='first.csv',mimeType='text/csv',buffer=csv_ok),
+                            dict(name='second.csv',mimeType='text/csv',buffer=csv_ok),
+                            dict(name='bad.json',mimeType='application/json',buffer=b'[1]')])
+    expect(page.locator('#dataQueue li')).to_have_count(3)
+    expect(page.locator('#dataNameField')).to_be_hidden()
+    upload(page,'#importDataFile','from-another-folder.csv',csv_ok.decode(),'text/csv')
+    expect(page.locator('#dataQueue li')).to_have_count(4)
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 3 个文件，1 个未登记')
+    expect(page.locator('#dataQueue li')).to_have_text('bad.json移除')
+    expect(page.locator('#dataSelect option')).to_have_text(['first.csv','second.csv','from-another-folder.csv'])
+    page.get_by_role('button',name='移除 bad.json').click()
+    expect(page.locator('#dataQueue li')).to_have_count(0)
+    with page.expect_file_chooser() as choose:
+        page.locator('#chooseLocalModel').click()
+    assert choose.value.is_multiple()
+    serialized=json.dumps(fixture()).encode()
+    choose.value.set_files([dict(name='a.flux.json',mimeType='application/json',buffer=serialized),
+                            dict(name='b.flux.json',mimeType='application/json',buffer=json.dumps(fixture(bias=[42,3])).encode()),
+                            dict(name='unsupported.pt',mimeType='application/octet-stream',buffer=b'unsupported')])
+    expect(page.locator('#architectureField')).to_be_hidden()
+    expect(page.locator('#adapterField')).to_be_hidden()
+    expect(page.locator('#modelQueue li')).to_have_count(3)
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('已登记 2 个文件，1 个未登记')
+    expect(page.locator('#modelSelect option')).to_have_text(['a','b'])
+    expect(page.locator('#assetsPage')).not_to_contain_text('不上传至 GitHub')
+    expect(page.locator('#assetsPage')).not_to_contain_text('不从 CSV 猜测')
+    expect(page.locator('#assetsPage')).not_to_contain_text('不改变原始标签')
+    for width in (1440,390):
+        page.set_viewport_size({'width':width,'height':844})
+        page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
+        expect(page.locator('#transport')).to_be_hidden()
+    page.locator('[data-tab=guide]').click()
+    text=page.locator('#guidePage').inner_text()
+    assert all(word not in text for word in ['第一数据集','前31点','GRU/LSTM','A SMALL GUIDE'])
+    expect(page.locator('#guidePage')).to_contain_text('由模型和适配器决定')
+    page.locator('[data-tab=history]').click()
+    expect(page.locator('#historyPage .eyebrow')).to_have_count(0)
+    page.set_viewport_size({'width':1440,'height':900})
+    page.locator('[data-tab=studio]').click()
+    page.locator('#modelSelect').select_option(label='b')
+    page.locator('#dataSelect').select_option(label='second.csv')
+    page.locator('#trustedModel').check()
+    page.locator('#speedRange').fill('6')
+    page.locator('#startBtn').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    expect(page.locator('#lcdValue')).to_have_text('42')
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -520,6 +580,7 @@ def main():
             page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
             assert page.locator('#targetCanvas0').bounding_box()['width']>100
         file_pickers_and_raw_view(browser, server.server_port, errors)
+        batch_import(browser, server.server_port, errors)
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
         chart_detail(browser, server.server_port, errors)
