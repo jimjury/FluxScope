@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import struct
 from threading import Thread
+from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -486,6 +487,31 @@ def batch_import(browser, port, errors):
     page.close()
 
 
+def matching_file_metadata(browser, port, errors):
+    page = browser.new_page()
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    with TemporaryDirectory() as root:
+        for folder,value in [('first','100'),('second','900')]:
+            path=Path(root)/folder/'cycle.csv'
+            path.parent.mkdir()
+            path.write_bytes(f'x\n{value}\n'.encode('ascii'))
+            os.utime(path,(1700000000,1700000000))
+            with page.expect_file_chooser() as chooser:
+                page.locator('#chooseLocalData').click()
+            chooser.value.set_files(path)
+        expect(page.locator('#dataQueue li span')).to_have_text(['cycle.csv','cycle.csv（2）'])
+        page.locator('#importDataBtn').click()
+        expect(page.locator('#importDataResult')).to_contain_text('已登记 2 个文件')
+        expect(page.locator('#dataSelect option')).to_have_text(['cycle.csv','cycle.csv（2）'])
+        page.locator('[data-tab=raw]').click()
+        for i in (100,900):
+            if i==900:
+                page.locator('#dataSelect').select_option(label='cycle.csv（2）')
+            page.wait_for_function('v => document.querySelector("#rawCanvas0")?._chart?.points[0].features[0]===v',arg=i)
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -581,6 +607,7 @@ def main():
             assert page.locator('#targetCanvas0').bounding_box()['width']>100
         file_pickers_and_raw_view(browser, server.server_port, errors)
         batch_import(browser, server.server_port, errors)
+        matching_file_metadata(browser, server.server_port, errors)
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
         chart_detail(browser, server.server_port, errors)

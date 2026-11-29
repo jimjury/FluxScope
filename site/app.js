@@ -89,10 +89,20 @@ const guard = fn => async (...args) => {
   catch(e){toast(e.message,true);log(e.message,true);console.error(e);}
   finally{if(button){button.removeAttribute('aria-busy');button.classList.remove('pending');}}
 };
+function distinctLabels(names){
+  const reserved=new Set(names), used=new Set(), counts=new Map();
+  return names.map(name=>{
+    let i=counts.get(name)||1, label=name;
+    while(used.has(label)||(label!==name&&reserved.has(label)))label=name+'（'+(++i)+'）';
+    counts.set(name,i);used.add(label);
+    return label;
+  });
+}
 function options(el, rows, value, blank) {
   el.replaceChildren();
   if(blank !== undefined)el.add(new Option(blank,''));
-  for(const row of rows)el.add(new Option(displayName(row.name ?? row.id ?? row), row.id ?? row.path ?? row));
+  const labels=distinctLabels(rows.map(row=>displayName(row.name ?? row.id ?? row)));
+  rows.forEach((row,i)=>el.add(new Option(labels[i], row.id ?? row.path ?? row)));
   if(value!=null && [...el.options].some(x=>x.value===String(value)))el.value=String(value);
 }
 function showTab(tab) {
@@ -807,11 +817,12 @@ function refreshImportFields(){
 function renderImportQueue(kind){
   const list=$(kind+'Queue'),items=importQueues[kind];
   list.replaceChildren();
-  for(const [i,item] of items.entries()){
+  const labels=distinctLabels(items.map(item=>item.file.name));
+  for(const [i,name] of labels.entries()){
     const row=document.createElement('li'),label=document.createElement('span'),remove=document.createElement('button');
-    label.textContent=item.file.name;
+    label.textContent=name;
     remove.type='button';remove.className='secondary';remove.textContent='移除';
-    remove.setAttribute('aria-label','移除 '+item.file.name);
+    remove.setAttribute('aria-label','移除 '+name);
     remove.disabled=!!S.importing;
     remove.onclick=()=>{
       if(S.importing)return;
@@ -826,11 +837,8 @@ function renderImportQueue(kind){
 }
 function queueFiles(kind,files){
   if(S.importing)return;
-  // A new selection extends the queue, even when it is from another directory.
-  for(const file of files){
-    if(!importQueues[kind].some(item=>item.file.name===file.name&&item.file.size===file.size&&item.file.lastModified===file.lastModified))
-      importQueues[kind].push({file});
-  }
+  // A basename, length and timestamp can match for distinct files in separate folders.
+  for(const file of files)importQueues[kind].push({file});
   renderImportQueue(kind);
 }
 function bindImportQueues(){
@@ -863,8 +871,8 @@ function summaryForBatch(kind,ok,bad,report){
   else {
     status.textContent='已登记 '+ok.length+' 个文件'+(bad.length?'，'+bad.length+' 个未登记（保留待处理）':'');
     const list=document.createElement('ul');list.className='import-details';
-    for(const row of [...ok.map(value=>[value.item.file.name+'：'+report(value),false]),
-                      ...bad.map(value=>[value.item.file.name+'：'+value.message,true])]){
+    for(const row of [...ok.map(value=>[value.label+'：'+report(value),false]),
+                      ...bad.map(value=>[value.label+'：'+value.message,true])]){
       const li=document.createElement('li');li.textContent=row[0];li.classList.toggle('error-text',row[1]);list.append(li);
     }
     if(list.childElementCount)status.append(list);
@@ -875,15 +883,16 @@ async function runImportBatch(kind,process,finish,report){
   const items=importQueues[kind],status=$('import'+(kind==='data'?'Data':'Model')+'Result');
   if(S.importing)return;
   if(!items.length){status.textContent='请先选择文件。';status.classList.add('error-text');return;}
-  const ok=[],bad=[];
+  const ok=[],bad=[],labels=distinctLabels(items.map(item=>item.file.name));
   const controls=[...document.querySelectorAll('#importDataCard input,#importDataCard select,#importDataCard button,#importModelCard input,#importModelCard select,#importModelCard button,#chooseLocalData,#chooseLocalModel,#startBtn')];
   const disabled=controls.map(el=>el.disabled);
   S.importing=true;controls.forEach(el=>el.disabled=true);
   status.classList.remove('error-text');
   try{
     for(const [i,item] of items.entries()){
-      status.textContent='正在检查 '+(i+1)+' / '+items.length+'：'+item.file.name;
-      try{ok.push({item,...await process(item)});}catch(e){bad.push({item,message:e.message});}
+      const label=labels[i];
+      status.textContent='正在检查 '+(i+1)+' / '+items.length+'：'+label;
+      try{ok.push({item,label,...await process(item)});}catch(e){bad.push({item,label,message:e.message});}
     }
     importQueues[kind]=bad.map(v=>v.item);
     $(uploadInput[kind]).value='';
