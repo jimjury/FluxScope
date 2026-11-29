@@ -28,7 +28,16 @@
     <label>主图目标<select id="targetFocus"></select></label><span class="muted" id="targetTotal"></span>
   </div>
   <div class="observatory">
-   <section class="card chart-card"><div class="card-head"><div><span class="eyebrow">LIVE SIGNAL</span><h2 id="chartHeading">预测轨迹</h2></div><div class="chart-tools"><span class="legend pred">预测值</span><span class="legend truth hidden" id="mainTruthLegend">真实值</span><select id="chartWindow" aria-label="预测与输入信号的共同数据范围" title="预测与输入信号共用此数据范围"><option value="600">最近600点</option><option value="all">全部已接收</option><option value="120">最近120点</option></select><button class="icon-btn" id="saveChart" title="保存曲线 PNG">↓</button></div></div><div class="target-inspection"><label class="chart-axis-label">横轴<select id="chartAxis" aria-label="横轴"></select></label><span class="target-source" id="targetTruthSource"></span><span id="targetInspect" class="hidden"></span><button type="button" id="clearTargetCursor" class="text-btn hidden">解除游标</button></div><div class="chart-wrap"><canvas id="mainChart" aria-label="逐点预测与真实值曲线"></canvas><div class="chart-empty" id="chartEmpty"><svg viewBox="0 0 70 40"><path d="M0 24h15l7-17 12 28 9-22 8 11h19"/></svg><b>等待数据流入</b><span>选择模型、权重和序列，开始一次观测</span></div><div class="chart-tip" id="chartTip"></div></div><div class="chart-footer"><span><i class="dot"></i><b id="pointCounter">0</b> 条观测已进入</span><span id="scoreNote">未配置真实值</span><span id="chartTime">样本序号</span></div></section>
+   <section class="card chart-card"><div class="card-head"><div><span class="eyebrow">LIVE SIGNAL</span><h2 id="chartHeading">预测轨迹</h2></div><div class="chart-tools"><span class="legend pred">预测值</span><span class="legend truth hidden" id="mainTruthLegend">真实值</span><select id="chartWindow" aria-label="预测与输入信号的共同数据范围" title="预测与输入信号共用此数据范围"><option value="600">最近600点</option><option value="all">全部已接收</option><option value="120">最近120点</option></select><button class="secondary" id="saveChart" title="保存当前视图（PNG）">保存 PNG</button></div></div><div class="target-inspection"><label class="chart-axis-label">横轴<select id="chartAxis" aria-label="横轴"></select></label><span class="target-source" id="targetTruthSource"></span><button type="button" class="text-btn" id="floatChartTip" aria-pressed="false">浮窗</button><span id="targetInspect" class="hidden"></span><button type="button" id="clearTargetCursor" class="text-btn hidden">解除游标</button></div><div class="zoom-tools" role="group" aria-label="曲线缩放">
+  <button type="button" id="chartZoomSelect" class="secondary" aria-pressed="false">框选放大</button>
+  <button type="button" id="chartZoomIn" class="secondary">放大一级</button>
+  <button type="button" id="chartZoomBack" class="secondary">上一级</button>
+  <button type="button" id="chartZoomReset" class="secondary">恢复范围</button>
+  <span id="chartZoomNote" role="status"></span>
+ </div><div class="chart-wrap"><canvas id="mainChart" aria-label="逐点预测与真实值曲线"></canvas><div class="chart-empty" id="chartEmpty"><svg viewBox="0 0 70 40"><path d="M0 24h15l7-17 12 28 9-22 8 11h19"/></svg><b>等待数据流入</b><span>选择模型、权重和序列，开始一次观测</span></div><div class="zoom-band" hidden></div><div class="chart-tip" id="chartTip" hidden>
+   <div class="tip-actions"><button type="button" id="dragChartTip" title="拖动或用方向键移动">拖动</button><button type="button" id="dockChartTip">收回</button></div>
+   <div id="chartTipValues"></div>
+  </div></div><div class="chart-footer"><span><i class="dot"></i><b id="pointCounter">0</b> 条观测已进入</span><span id="scoreNote">未配置真实值</span><span id="chartTime">样本序号</span></div></section>
    <aside class="card readout-card"><div class="card-head"><div><span class="eyebrow">CRYSTAL READOUT</span><h2 id="readoutTitle">当前预测</h2></div><span class="signal-icon">▂▄▆</span></div><label class="display-control hidden" id="displayControl">显示格式<select id="targetDisplay" title="只改变显示，不改变模型、真值校准或导出数据"></select></label><div class="crystal"><div class="glass-sheen"></div><div class="lcd-caption">MODEL OUTPUT <span id="lcdIndex">—</span></div><div class="lcd-value"><span id="lcdValue">—</span><small id="lcdUnit"></small></div><div class="lcd-bottom"><span id="lcdState">等待输入</span><span id="lcdTime">00:00</span></div><div class="lcd-meter"><i id="lcdBar"></i></div></div><div class="readout-stats"><div><span>真实值</span><b id="truthValue">—</b></div><div><span>当前误差</span><b id="errorValue">—</b></div><div><span>本点推理</span><b id="pointLatency">— <small>ms</small></b></div></div><div class="readout-foot">原始预测不裁剪 · 数值最多显示两位小数</div></aside>
   </div>
   <div class="target-pages hidden" id="targetPages" role="navigation" aria-label="其他预测目标翻页">
@@ -67,5 +76,17 @@
  <footer>FLUXSCOPE <span>Observe the process. Understand the prediction.</span><span id="footerPath"></span></footer>
 </main>
 <div class="transport" id="transport"><div class="transport-state"><span id="transportDot"></span><div><b id="transportTitle">准备开始</b><small id="transportSubtitle">每条观测，对应一次真实推理</small></div></div><div class="speed-control"><span>回放速度</span><input id="speedRange" type="range" min="0" max="6" value="2" step="1" aria-label="回放速度"><b id="speedLabel">1×</b></div><div class="transport-progress"><div><span id="progressText">0 / —</span><span id="progressPercent">0%</span></div><progress id="progressBar" max="100" value="0"></progress></div><div class="transport-buttons"><button id="stopBtn" class="secondary" disabled>■ 停止</button><button id="pauseBtn" class="secondary" disabled>Ⅱ 暂停</button><button id="startBtn" class="primary">▶ 开始推理</button></div></div>
-<dialog id="statsDialog"><div class="modal-head"><h2>完整运行统计</h2><button class="icon-btn" id="closeStats" aria-label="关闭">×</button></div><div id="statsContent"></div></dialog><div id="toast" role="status" aria-live="polite"></div><script src="/app.js"></script>
+<dialog id="signalDialog" aria-labelledby="signalDetailTitle">
+  <div class="modal-head"><h2 id="signalDetailTitle">输入信号</h2><button type="button" class="icon-btn" id="closeSignalDialog" aria-label="关闭">×</button></div>
+  <p id="signalDetailInfo"></p>
+  <div class="detail-actions"><button type="button" class="secondary" id="detailFull">全部样本</button><button type="button" class="secondary" id="saveSignalPlot">保存 PNG</button></div>
+  <div class="zoom-tools" role="group" aria-label="曲线缩放">
+  <button type="button" id="detailZoomSelect" class="secondary" aria-pressed="false">框选放大</button>
+  <button type="button" id="detailZoomIn" class="secondary">放大一级</button>
+  <button type="button" id="detailZoomBack" class="secondary">上一级</button>
+  <button type="button" id="detailZoomReset" class="secondary">恢复范围</button>
+  <span id="detailZoomNote" role="status"></span>
+ </div>
+  <p id="signalDetailValues"></p><div class="signal-detail-wrap"><canvas id="signalDetailCanvas" aria-label="单个输入信号放大图" tabindex="0"></canvas><div class="zoom-band" hidden></div></div>
+ </dialog><dialog id="statsDialog"><div class="modal-head"><h2>完整运行统计</h2><button class="icon-btn" id="closeStats" aria-label="关闭">×</button></div><div id="statsContent"></div></dialog><div id="toast" role="status" aria-live="polite"></div><script src="/app.js"></script>
 </body></html>

@@ -239,6 +239,94 @@ def axis_and_display(browser, port, errors):
     page.close()
 
 
+def chart_detail(browser, port, errors):
+    page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto(f'http://127.0.0.1:{port}/')
+    expect(page.locator('#chartZoomIn')).to_be_disabled()
+    page.locator('[data-tab=assets]').click()
+    fs=[f'raw_{i}' for i in range(1,6)]
+    upload(page,'#importWeightFile','zoom.flux.json',json.dumps(fixture(fs,[dict(id='SOC',unit='%'),dict(id='SOH',unit='%')],[75,90])),'application/json')
+    page.locator('#importModelBtn').click()
+    expect(page.locator('#importModelResult')).to_contain_text('已登记')
+    csv_text='time,'+','.join(fs)+',SOC,SOH\n'+'\n'.join(','.join(map(str,[r,*[r+i for i in range(1,6)],70,90])) for r in range(1200))
+    upload(page,'#importDataFile','zoom.csv',csv_text,'text/csv')
+    page.locator('#importDataBtn').click()
+    expect(page.locator('#importDataResult')).to_contain_text('已登记 1200 行')
+    page.locator('[data-tab=studio]').click()
+    page.locator('#trustedModel').check()
+    page.locator('#speedRange').fill('6')
+    page.locator('#startBtn').click()
+    expect(page.locator('#transportTitle')).to_have_text('推理完成')
+    page.locator('#chartWindow').select_option('all')
+    page.wait_for_function("document.getElementById('mainChart')._chart?.points.length === 1200")
+    page.locator('#chartZoomSelect').click()
+    expect(page.locator('#chartZoomSelect')).to_have_attribute('aria-pressed','true')
+    main=page.locator('#mainChart')
+    main.evaluate("el => el.scrollIntoView({block:'center'})")
+    box=main.bounding_box()
+    y=box['y']+box['height']/2
+    page.mouse.move(box['x']+box['width']*.28,y)
+    page.mouse.down()
+    page.mouse.move(box['x']+box['width']*.53,y,steps=8)
+    page.mouse.up()
+    page.wait_for_function("document.getElementById('mainChart')._chart.points.length < 450")
+    limit=main.evaluate("el=>el._chart.points.length")
+    assert limit>200
+    assert page.locator('#targetCanvas0').evaluate("el=>el._chart.points.length")==limit
+    expect(page.locator('#chartZoomNote')).to_contain_text('局部')
+    main.press('ArrowLeft')
+    expect(page.locator('#targetInspect')).to_contain_text('预测 75 % · 真值 70 % · 误差 +5 百分点')
+    assert page.locator('#targetInspect').bounding_box()['y']+page.locator('#targetInspect').bounding_box()['height']<=main.bounding_box()['y']+1
+    page.evaluate("globalThis.baselineLayer = document.getElementById('mainChart')._base")
+    main.press('ArrowLeft')
+    page.wait_for_function("S.cursorRow === document.getElementById('mainChart')._chart.points.at(-3).row")
+    assert main.evaluate("el=>el._base===globalThis.baselineLayer")
+    page.locator('#floatChartTip').click()
+    expect(page.locator('#chartTip')).to_be_visible()
+    tip=page.locator('#chartTip'); grip=page.locator('#dragChartTip')
+    left=tip.evaluate("el=>el.offsetLeft")
+    bb=grip.bounding_box()
+    page.mouse.move(bb['x']+bb['width']/2,bb['y']+bb['height']/2)
+    page.mouse.down()
+    page.mouse.move(bb['x']-75,bb['y']+40,steps=5)
+    page.mouse.up()
+    assert tip.evaluate("el=>el.offsetLeft")<left-30
+    page.locator('#dockChartTip').click()
+    expect(tip).to_be_hidden()
+    expect(page.locator('#targetInspect')).to_contain_text('误差 +5')
+    with page.expect_download() as image:
+        page.locator('#saveChart').click()
+    assert image.value.suggested_filename.endswith('_SOC_zoom.png')
+    assert image.value.path().read_bytes().startswith(b'\x89PNG')
+    page.locator('#chartZoomIn').click()
+    page.wait_for_function(f"document.getElementById('mainChart')._chart.points.length < {limit}")
+    page.locator('#chartZoomBack').click()
+    page.wait_for_function(f"document.getElementById('mainChart')._chart.points.length === {limit}")
+    page.locator('#chartZoomReset').click()
+    page.wait_for_function("document.getElementById('mainChart')._chart.points.length === 1200")
+    expect(page.locator('#featureCharts .signal-detail')).to_have_count(5)
+    page.get_by_role('button',name='放大 raw_5',exact=True).click()
+    expect(page.locator('#signalDialog')).to_be_visible()
+    expect(page.locator('#signalDetailTitle')).to_have_text('raw_5')
+    expect(page.locator('#signalDetailValues')).to_contain_text('数值 1204')
+    page.locator('#detailZoomIn').click()
+    page.wait_for_function("document.getElementById('signalDetailCanvas')._chart.points.length === 600")
+    assert main.evaluate("el=>el._chart.points.length")==1200
+    with page.expect_download() as raw:
+        page.locator('#saveSignalPlot').click()
+    assert raw.value.suggested_filename.endswith('_input_5.png')
+    page.locator('#detailZoomReset').click()
+    page.wait_for_function("document.getElementById('signalDetailCanvas')._chart.points.length === 1200")
+    page.set_viewport_size({'width':390,'height':844})
+    page.wait_for_function("document.documentElement.scrollWidth <= innerWidth+1")
+    expect(page.locator('#signalDialog')).to_be_visible()
+    page.locator('#closeSignalDialog').click()
+    expect(page.locator('#signalDialog')).to_be_hidden()
+    assert main.evaluate('el=>el._chart.points.length')==1200
+    page.close()
+
+
 def main():
     root=Path(__file__).resolve().parents[1]
     server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root/'site'))
@@ -334,6 +422,7 @@ def main():
             assert page.locator('#targetCanvas0').bounding_box()['width']>100
         many_targets(browser, server.server_port, errors)
         axis_and_display(browser, server.server_port, errors)
+        chart_detail(browser, server.server_port, errors)
         for width in (10, 30):
             many_signals(browser, server.server_port, width, errors)
         assert not errors,errors

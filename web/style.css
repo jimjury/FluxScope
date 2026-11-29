@@ -247,3 +247,23 @@ html:has(.compact-studio){scroll-padding-bottom:90px}
 .chart-axis-label{min-width:0;margin-right:5px}
 .display-control{padding:0 12px 5px}
 @media(max-width:650px){.readout-card .display-control{grid-column:1/-1}}
+.zoom-tools,.detail-actions{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;padding:2px 12px 5px}
+.zoom-tools .secondary,.detail-actions .secondary,.chart-tools #saveChart{min-height:30px;padding:4px 9px}
+.zoom-tools span{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.zoom-tools button[aria-pressed=true],#floatChartTip[aria-pressed=true]{background:var(--accent-soft);color:var(--ink);border-color:var(--accent)}
+canvas.select-zoom{cursor:crosshair;touch-action:none}
+.zoom-band{position:absolute;inset-block:0;z-index:4;pointer-events:none;background:#39967733;border-inline:1px solid var(--accent)}
+.zoom-band[hidden],#chartTip[hidden]{display:none!important}
+#chartTip:not([hidden]){display:block;box-sizing:border-box;max-width:min(320px,96%);padding:6px 8px;background:color-mix(in srgb,var(--panel) 88%,transparent);color:var(--ink);border:1px solid var(--line);border-radius:6px;z-index:6;pointer-events:none;overflow-wrap:anywhere;white-space:normal}
+.tip-actions{display:flex;gap:5px;margin-bottom:2px}
+.tip-actions button{pointer-events:auto;background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:4px;padding:2px 6px;font-size:11px}
+#dragChartTip{cursor:move;touch-action:none}
+#targetInspect{flex:1 1 240px;overflow-wrap:anywhere}
+.signal-detail{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:5px;min-height:30px;padding:3px 7px;white-space:nowrap;font-size:11px}
+.compact-studio .feature-chart header{flex-wrap:wrap}
+.compact-studio .feature-chart header span{flex:1 1 90px}
+#signalDialog{width:min(1100px,94vw);padding:clamp(10px,2vw,24px)}
+#signalDetailValues,#signalDetailInfo{margin:0;padding:6px 12px;overflow-wrap:anywhere}
+.signal-detail-wrap{position:relative}
+#signalDetailCanvas{width:100%;height:clamp(220px,48dvh,520px);display:block}
+@media(max-width:650px){.compact-studio .chart-tools #saveChart,.zoom-tools .secondary,.signal-detail{min-height:36px}.chart-wrap{height:260px}}
