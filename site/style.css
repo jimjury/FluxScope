@@ -267,3 +267,28 @@ canvas.select-zoom{cursor:crosshair;touch-action:none}
 .signal-detail-wrap{position:relative}
 #signalDetailCanvas{width:100%;height:clamp(220px,48dvh,520px);display:block}
 @media(max-width:650px){.compact-studio .chart-tools #saveChart,.zoom-tools .secondary,.signal-detail{min-height:36px}.chart-wrap{height:260px}}
+
+/* Compact toolbar, matched series keys and data-driven miniature axes. */
+:root{--truth-curve:#3d4852;--forecast-1:#007568;--forecast-2:#245fad;--forecast-3:#7945a1;--forecast-4:#a74d1c;--forecast-5:#007492;--forecast-6:#a33c64;--forecast-7:#485ca9;--forecast-8:#50611c}
+[data-theme=dark]{--truth-curve:#d9e1e7;--forecast-1:#72ddc1;--forecast-2:#88b8ff;--forecast-3:#d4a5f3;--forecast-4:#ffac78;--forecast-5:#70d0f3;--forecast-6:#f591bb;--forecast-7:#a9b4ff;--forecast-8:#bdd977}
+.chart-card>.card-head{flex-wrap:nowrap}
+.chart-card>.card-head .eyebrow{display:none}
+.chart-card #chartHeading{margin:0}
+.chart-card>.card-head>div:first-child{min-width:0}
+#chartHeading{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compact-studio .chart-tools.primary-chart-tools{flex:0 0 auto;flex-wrap:nowrap;gap:4px}
+.plot-icon{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;flex:0 0 auto;border:1px solid var(--line);border-radius:7px;color:var(--text);background:var(--panel)}
+.plot-icon:not(:disabled):hover,.plot-icon[aria-pressed=true]{background:var(--accent-soft);color:var(--ink);border-color:var(--accent)}
+.plot-icon svg{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.compact-studio .chart-tools #saveChart.plot-icon{padding:0}
+.series-key{display:flex;align-items:center;gap:5px 10px;flex-wrap:wrap;min-width:0}
+.series-key .legend,.target-meta .legend{overflow-wrap:anywhere;min-width:0}
+.series-key .legend:before,.target-meta .legend:before{flex-shrink:0}
+.legend.pred:before{background:var(--curve,var(--forecast-1))}
+.legend.truth:before{border-top-color:var(--truth-curve)}
+.target-inspection:has(#targetTruthSource:empty):not(:has(#targetInspect:not(.hidden))){display:flex}
+.target-inspection #chartWindow{width:auto;max-width:125px;padding:4px 8px}
+#chartZoomNote{color:var(--muted);overflow-wrap:anywhere}
+#chartZoomNote:empty{display:none}
+.compact-studio .feature-chart canvas{min-height:81px}
+@media(max-width:420px){.compact-studio .chart-tools.primary-chart-tools{gap:3px}.chart-card .plot-icon,.compact-studio .chart-tools #saveChart.plot-icon{width:25px;height:28px;min-height:28px}}

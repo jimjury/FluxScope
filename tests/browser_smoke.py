@@ -234,6 +234,7 @@ def axis_and_display(browser, port, errors):
     expect(page.locator('#pointCounter')).to_have_text('3')
     page.locator('#chartAxis').select_option('auto')
     expect(page.locator('#chartTime')).to_have_text('cycle_km')
+    page.wait_for_function("document.getElementById('featureCanvas0')._chart?.t1 === 14.75")
     page.wait_for_function("document.getElementById('mainChart')._chart?.t1 === 14.75")
     page.wait_for_function('document.documentElement.scrollWidth <= innerWidth+1')
     page.close()
@@ -244,6 +245,14 @@ def chart_detail(browser, port, errors):
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(f'http://127.0.0.1:{port}/')
     expect(page.locator('#chartZoomIn')).to_be_disabled()
+    expect(page.locator('#refreshChart')).to_be_disabled()
+    buttons=page.locator('.primary-chart-tools button')
+    expect(buttons).to_have_count(6)
+    assert buttons.evaluate_all("nodes=>nodes.every(n=>n.querySelector('svg')&&n.getAttribute('aria-label')&&n.getAttribute('title'))")
+    for w in (1440,800,390):
+        page.set_viewport_size({'width':w,'height':900})
+        assert page.evaluate("Math.abs(document.querySelector('#chartHeading').getBoundingClientRect().top+document.querySelector('#chartHeading').offsetHeight/2-document.querySelector('#chartZoomIn').getBoundingClientRect().top-document.querySelector('#chartZoomIn').offsetHeight/2)<2")
+    page.set_viewport_size({'width':1440,'height':900})
     page.locator('[data-tab=assets]').click()
     fs=[f'raw_{i}' for i in range(1,6)]
     upload(page,'#importWeightFile','zoom.flux.json',json.dumps(fixture(fs,[dict(id='SOC',unit='%'),dict(id='SOH',unit='%')],[75,90])),'application/json')
@@ -275,6 +284,16 @@ def chart_detail(browser, port, errors):
     assert limit>200
     assert page.locator('#targetCanvas0').evaluate("el=>el._chart.points.length")==limit
     expect(page.locator('#chartZoomNote')).to_contain_text('局部')
+    raw5=page.locator('#featureCanvas4')
+    assert raw5.evaluate("el=>el._chart.low===el._chart.points[0].features[4] && el._chart.high===el._chart.points.at(-1).features[4]")
+    assert raw5.evaluate("el=>el._chart.t0===document.getElementById('mainChart')._chart.t0 && el._chart.pad.l>20")
+    expect(page.locator('#mainPredLegend')).to_have_text('预测 · SOC')
+    expect(page.locator('#extraTargets .legend.pred').first).to_have_text('预测 · SOH')
+    assert page.evaluate("""()=>{
+      const a=document.querySelector('#mainPredLegend'),b=document.querySelector('#extraTargets .legend.pred');
+      const key=e=>getComputedStyle(e,'::before').backgroundColor;
+      return key(a)!==key(b)&&getComputedStyle(document.querySelector('#mainTruthLegend'),'::before').borderTopStyle==='dashed';
+    }""")
     main.press('ArrowLeft')
     expect(page.locator('#targetInspect')).to_contain_text('预测 75 % · 真值 70 % · 误差 +5 百分点')
     assert page.locator('#targetInspect').bounding_box()['y']+page.locator('#targetInspect').bounding_box()['height']<=main.bounding_box()['y']+1
@@ -282,6 +301,11 @@ def chart_detail(browser, port, errors):
     main.press('ArrowLeft')
     page.wait_for_function("S.cursorRow === document.getElementById('mainChart')._chart.points.at(-3).row")
     assert main.evaluate("el=>el._base===globalThis.baselineLayer")
+    pinned=page.evaluate("S.cursorRow")
+    page.locator('#refreshChart').click()
+    page.wait_for_function("document.getElementById('mainChart')._base !== baselineLayer")
+    assert main.evaluate("el=>el._chart.points.length")==limit
+    assert page.evaluate("S.cursorRow")==pinned
     page.locator('#floatChartTip').click()
     expect(page.locator('#chartTip')).to_be_visible()
     tip=page.locator('#chartTip'); grip=page.locator('#dragChartTip')
