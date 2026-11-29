@@ -214,3 +214,31 @@ button:not(:disabled):active{box-shadow:inset 0 0 0 2px var(--accent)}
 /* Keep scrolled-to controls clear of the fixed replay bar, including keyboard focus. */
 html:has(.compact-studio){scroll-padding-bottom:90px}
 @media(max-width:650px){html:has(.compact-studio){scroll-padding-bottom:140px}}
+
+/* Outcome display: each target gets its own scale and labelled predicted/observed pair. */
+.target-navigation,.target-pages{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.target-navigation{padding:8px 12px;margin-bottom:10px}
+.target-navigation label{display:flex;align-items:center;gap:8px;margin:0;flex:0 1 420px}
+.target-navigation select{margin:0;flex:1;width:auto;min-width:0}
+.target-pages{margin-top:14px}
+.target-pages .secondary,.target-activate{padding:5px 9px;min-height:32px}
+.target-actions,.target-meta,.target-inspection{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.target-actions{flex:0 0 auto}
+.target-meta,.target-inspection{padding:0 12px 5px}
+.target-inspection:has(#targetTruthSource:empty):not(:has(#targetInspect:not(.hidden))){display:none}
+.target-source{font-size:12px;color:var(--muted);overflow-wrap:anywhere;min-width:0}
+.target-inspection #targetInspect{font-size:12px;color:var(--text)}
+.target-inspection button{padding:4px 5px}
+.legend.truth:before{height:0!important;background:none!important;border-top:2px dashed var(--orange)}
+.compact-studio .chart-tools #saveChart{display:inline-grid}
+.target-card canvas:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:650px){
+  .target-card .card-head{align-items:flex-start;flex-wrap:wrap}
+  .target-navigation label{flex-basis:100%}
+}
+/* The grid previously reserved fixed viewport rows; additional target cards need real scroll space. */
+@media(min-width:951px){
+  .compact-studio #studioPage{display:flex;flex-direction:column;overflow:auto;scroll-padding:12px 0;gap:12px}
+  .compact-studio #studioPage>*{flex-shrink:0}
+  .compact-studio .observatory{height:clamp(310px,52dvh,620px)}
+}
