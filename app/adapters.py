@@ -6,7 +6,7 @@ from pathlib import Path
 
 def torch_load(path):
     import torch
-    if str(path).endswith('.flux.json'):
+    if str(path).lower().endswith('.flux.json'):
         import json, base64
         import numpy as np
         value = json.loads(Path(path).read_text(encoding='utf-8'))
@@ -34,11 +34,12 @@ def state_dict(ck):
 
 
 class TorchPredictor:
-    def __init__(self, net, device, recurrent=True, script=False):
+    def __init__(self, net, device, recurrent=True, script=False, width=None):
         import torch
         self.torch = torch
         self.net = net.to(device).eval()
         self.device, self.recurrent, self.script = device, recurrent, script
+        self.width = width
         self.state = None
         self.history = []
 
@@ -51,12 +52,23 @@ class TorchPredictor:
             else:
                 self.history.append(x)
                 value = self.net(torch.cat(self.history, dim=1))
+                if self.width is not None and isinstance(value, (tuple, list, dict)):
+                    raise ValueError('结构化模型输出请使用 Python 适配器。')
                 y = value[0] if isinstance(value, (tuple, list)) else value
-            return float(y.reshape(-1)[-1].item())
+            if self.width is None:
+                return float(y.reshape(-1)[-1].item())
+            if y.ndim == 0 and self.width == 1:
+                return float(y.item())
+            if y.ndim == 0 or y.shape[-1] != self.width or y.ndim > 3 or (y.ndim >= 2 and y.shape[0] != 1):
+                raise ValueError('模型输出最后一维必须等于已声明的目标数（批大小为 1）。')
+            return y.reshape(-1, self.width)[-1].detach().cpu().numpy()
 
 
 def create(model, weight_path, device='cpu'):
     from app.storage import ROOT, local
+    from app.contract import output_specs
+    specs = output_specs(model)
+    width = len(specs) if 'outputs' in model else None
     adapter = model.get('adapter', 'builtin')
     if adapter == 'python':
         module_path = local(model['plugin_path'])
@@ -64,7 +76,7 @@ def create(model, weight_path, device='cpu'):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         predictor = mod.create({'weight': str(weight_path), 'device': device,
-                                'features': model['features'], 'options': model.get('options', {}),
+                                'features': model['features'], 'outputs': specs, 'options': model.get('options', {}),
                                 'root': str(ROOT)})
         if not callable(getattr(predictor, 'predict_one', None)):
             raise ValueError('Python adapter must return an object with predict_one(vector)')
@@ -78,6 +90,11 @@ def create(model, weight_path, device='cpu'):
             raise ValueError('CUDAExecutionProvider is unavailable; select CPU or install compatible onnxruntime-gpu')
         if len(session.get_inputs()) != 1:
             raise ValueError('Multi-input/state ONNX graphs need a Python adapter')
+        input_shape = session.get_inputs()[0].shape
+        if input_shape and isinstance(input_shape[-1], int) and input_shape[-1] != len(model['features']):
+            raise ValueError('模型输入维度与特征声明不符。')
+        if width is not None and len(session.get_outputs()) != 1:
+            raise ValueError('多张量 ONNX 输出请使用 Python 适配器。')
         class OnnxPredictor:
             def __init__(self):
                 self.history = []
@@ -85,14 +102,21 @@ def create(model, weight_path, device='cpu'):
                 self.history.append(vector.copy())
                 x = np.asarray(self.history, dtype=np.float32)[None]
                 outputs = session.run(None, {session.get_inputs()[0].name: x})
-                return float(np.asarray(outputs[0]).reshape(-1)[-1])
+                y = np.asarray(outputs[0])
+                if width is None:
+                    return float(y.reshape(-1)[-1])
+                if y.ndim == 0 and width == 1:
+                    return float(y.item())
+                if y.ndim == 0 or y.shape[-1] != width or y.ndim > 3 or (y.ndim >= 2 and y.shape[0] != 1):
+                    raise ValueError('ONNX 输出最后一维必须等于已声明的目标数（批大小为 1）。')
+                return y.reshape(-1, width)[-1]
         return OnnxPredictor()
     import torch
     if adapter == 'torchscript':
         # File objects avoid legacy Windows TorchScript Unicode-path failures.
         with Path(weight_path).open('rb') as stream:
             net = torch.jit.load(stream, map_location=device)
-        return TorchPredictor(net, device, recurrent=False, script=True)
+        return TorchPredictor(net, device, recurrent=False, script=True, width=width)
     if adapter != 'builtin':
         raise ValueError('Unknown adapter: ' + adapter)
     ck = torch_load(weight_path)
@@ -105,11 +129,19 @@ def create(model, weight_path, device='cpu'):
             raise ValueError('Model features and checkpoint input dimension differ')
         gate_count = 3 if arch == 'GRU' else 4
         hidden = weights['rnn.weight_hh_l0'].shape[0] // gate_count
-        net = Network(input_dim, hidden, weights['norm.0.weight'].shape[0], arch)
+        out_dim = weights['head.3.weight'].shape[0]
+        if out_dim != (width or 1):
+            raise ValueError('权重输出维度与模型声明不符。')
+        net = Network(input_dim, hidden, weights['norm.0.weight'].shape[0], arch, out_dim,
+                      weights['proj.0.weight'].shape[0], weights['head.0.weight'].shape[0])
     else:
         from models.encoder_models import Network
+        if width is not None and width != 1:
+            raise ValueError('此旧版内置架构只有一个输出；通用模型请使用 TorchScript、ONNX 或 Python 适配器。')
+        if len(model['features']) != 3:
+            raise ValueError('此旧版内置架构需要 3 个输入；通用模型请使用适配器。')
         net = Network(arch)
     net.load_state_dict(weights, strict=True)
     if arch == 'Transformer':
         net.encoder[1].position_scale = ck.get('config', {}).get('model_runtime', {}).get('position_scale', 1.)
-    return TorchPredictor(net, device, recurrent=arch in ['GRU', 'LSTM', 'BiLSTM'])
+    return TorchPredictor(net, device, recurrent=arch in ['GRU', 'LSTM', 'BiLSTM'], width=width if arch in ['GRU', 'LSTM'] and width != 1 else None)

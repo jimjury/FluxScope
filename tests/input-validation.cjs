@@ -137,3 +137,41 @@ test('application API imports, rejects before replay, and exports from a safe re
   const out=await (await window.fetch('/api/download?path=runs/'+valid.id+'/predictions.csv')).text();
   assert.ok(out.trim().split('\n').slice(1).every(row=>row.split(',')[5]==='false'));
 });
+
+test('multi-target GRU enforces ordered dimensions and scores each output independently', async () => {
+  const run=setup();
+  const dual={...model,features:['x','y','z','q'],
+    outputs:[{id:'Energy',unit:'kWh',factor:2},{id:'Temp',label:'温度',unit:'°C',factor:1}],
+    tensors:{...model.tensors,'proj.0.weight':spec([2,4],[1,0,0,0,-.5,0,0,0]),
+      'head.3.weight':spec([2,1],[0,0]),'head.3.bias':spec([2],[3,4])}};
+  const data=parser.parse('t,q,z,y,x,Energy,Temp,ignored\n0,4,3,2,1,3,4,\n1,4,3,2,1,4,0,\n2,4,3,2,1,0,5,');
+  const req={model:dual,data,time_column:'t',speed:'max',warmup:1,
+    targets:{Energy:{column:'Energy',factor:2},Temp:{column:'Temp',factor:1}}};
+  const out=await run(req);
+  assert.equal(out.summary.processed,3);
+  assert.equal(out.summary.target_metrics.Energy.MAE,4);
+  assert.equal(out.summary.target_metrics.Temp.MAE,2.5);
+  assert.equal(out.points[1].outputs.Temp.truth,0);
+  assert.deepEqual(Array.from(out.points[0].features),[1,2,3,4]);
+  const partial=await run({...req,targets:{Temp:{column:'Temp',factor:1}}});
+  assert.equal(partial.summary.target_metrics.Energy.scored,0);
+  assert.equal(partial.points[2].outputs.Energy.prediction,6);
+  assert.equal(partial.points[2].outputs.Energy.is_scored,false);
+  const body=parser.csv({request:{model:dual},points:partial.points});
+  assert.match(body,/output\.Temp\.prediction/);
+  assert.match(body,/input\.4\.q/);
+  for(const options of [
+    {mapping:{x:'x',y:'',z:'z',q:'q'}},
+    {mapping:{x:'x',y:'x'}},
+    {mapping:{fake:'t'}},
+    {targets:{Other:{column:'Temp'}}},
+    {targets:{Temp:{column:'x'}}},
+    {targets:{Energy:{column:'Temp'},Temp:{column:'Temp'}}},
+    {model:{...dual,features:['x','y']}},
+    {model:{...dual,outputs:[dual.outputs[0]]}},
+  ]){
+    const bad=await run({...req,...options});
+    assert.ok(bad.error,JSON.stringify(options));
+    assert.equal(bad.types.length,0);
+  }
+});

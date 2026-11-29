@@ -1,21 +1,35 @@
 /* Exact PyTorch GRU gate convention, causal state, no future observations. */
 'use strict';
-let weights,features,hidden,state,model,control={paused:false,stop:false,speed:'1'},running=false;
+let weights,features,hidden,state,model,specs,control={paused:false,stop:false,speed:'1'},running=false;
 const f32=Math.fround;
 function tensor(spec){
   const bytes=Uint8Array.from(atob(spec.data),c=>c.charCodeAt(0));
-  const result=new Float32Array(bytes.buffer);
+  if(bytes.byteLength%4)throw Error('权重字节长度无效');
+  const view=new DataView(bytes.buffer);
+  const result=Float32Array.from({length:bytes.byteLength/4},(_,i)=>view.getFloat32(i*4,true));
   if(result.length!==spec.shape.reduce((n,v)=>n*v,1))throw Error('权重尺寸无效');
-  if([...result].some(v=>!Number.isFinite(v)))throw Error('权重包含无效数值');
+  if(result.some(v=>!Number.isFinite(v)))throw Error('权重包含无效数值');
   return result;
 }
 function init(value){
   if(value.format!=='fluxscope.gru.fp32.v1')throw Error('浏览器仅支持FluxScope导出的GRU权重');
-  weights={};for(const [k,v] of Object.entries(value.tensors))weights[k]=tensor(v);
-  features=value.features;model=value;
-  const w=weights;
-  hidden=value.tensors['rnn.weight_hh_l0'].shape[1];
+  features=value.features;model=value;specs=outputSpecs(value);
+  if(!Array.isArray(features)||!features.length||features.some(f=>typeof f!=='string'||!f.trim())||new Set(features).size!==features.length)throw Error('权重必须声明不同的输入特征');
+  const shape=k=>value.tensors?.[k]?.shape;
+  const proj=shape('proj.0.bias')?.[0], bottleneck=shape('norm.0.bias')?.[0], head=shape('head.0.bias')?.[0];
+  hidden=shape('rnn.weight_hh_l0')?.[1];
   if(!Number.isInteger(hidden)||hidden<1||hidden>1024)throw Error('不支持的隐藏维数');
+  const dims={'proj.0.weight':[proj,features.length],'proj.0.bias':[proj],
+    'rnn.weight_ih_l0':[3*hidden,proj],'rnn.weight_hh_l0':[3*hidden,hidden],
+    'rnn.bias_ih_l0':[3*hidden],'rnn.bias_hh_l0':[3*hidden],
+    'norm.0.weight':[bottleneck,hidden],'norm.0.bias':[bottleneck],
+    'head.0.weight':[head,bottleneck],'head.0.bias':[head],
+    'head.3.weight':[specs.length,head],'head.3.bias':[specs.length]};
+  weights={};
+  for(const [k,axes] of Object.entries(dims)){
+    if(!axes.every(a=>Number.isInteger(a)&&a>0)||JSON.stringify(shape(k))!==JSON.stringify(axes))throw Error('权重尺寸与模型输入或输出声明不一致：'+k);
+    weights[k]=tensor(value.tensors[k]);
+  }
   state=new Float32Array(hidden);
 }
 function linear(x,w,b,out){
@@ -42,7 +56,7 @@ function infer(vector){
   for(let i=0;i<z.length;i++)z[i]=Math.tanh(z[i]);
   const head=linear(z,w['head.0.weight'],w['head.0.bias'],w['head.0.bias'].length);
   for(let i=0;i<head.length;i++)head[i]=head[i]/(1+Math.exp(-head[i]));
-  return linear(head,w['head.3.weight'],w['head.3.bias'],1)[0]*model.output_factor;
+  return linear(head,w['head.3.weight'],w['head.3.bias'],specs.length);
 }
 function numericCell(value){
   if(typeof value==='number')return Number.isFinite(value)?value:NaN;
@@ -50,11 +64,39 @@ function numericCell(value){
   const n=Number(value);
   return Number.isFinite(n)?n:NaN;
 }
+function outputSpecs(value){
+  if(!Object.hasOwn(value,'outputs')){
+    const f=numericCell(value.output_factor??100);
+    if(!Number.isFinite(f)||f===0)throw Error('输出倍率必须是有限非零数值');
+    return [{id:'prediction',label:value.output_name||'预测值',unit:value.output_unit??'%',factor:f}];
+  }
+  if(!Array.isArray(value.outputs)||!value.outputs.length)throw Error('模型必须声明至少一个输出');
+  const keys=new Set();
+  return value.outputs.map(s=>{
+    const id=s?.id,label=s?.label??id,unit=s?.unit??'',f=numericCell(s?.factor??1);
+    if(typeof id!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(id)||keys.has(id))throw Error('输出 ID 无效或重复');
+    if(typeof label!=='string'||!label.trim()||typeof unit!=='string'||!Number.isFinite(f)||f===0)throw Error('输出名称、单位或倍率无效：'+id);
+    keys.add(id);
+    return {id,label:label.trim(),unit:unit.trim(),factor:f};
+  });
+}
+function bindings(req,columns){
+  const ids=specs.map(s=>s.id),explicit=Object.hasOwn(req,'targets');
+  if(!explicit&&ids.length>1&&req.target_column)throw Error('多输出模型必须分别设置真值列');
+  const rules=explicit?req.targets:req.target_column?{[ids[0]]:{column:req.target_column,factor:req.target_factor??100}}:{};
+  if(!rules||typeof rules!=='object'||Array.isArray(rules))throw Error('真值绑定格式无效');
+  const used=new Set();
+  return Object.entries(rules).map(([id,rule])=>{
+    const column=rule?.column,factor=numericCell(rule?.factor??1);
+    if(!ids.includes(id)||typeof column!=='string'||!column||!Number.isFinite(factor)||factor===0)throw Error('真值列或倍率无效：'+id);
+    if(used.has(column)||explicit&&(columns.includes(column)||column===req.time_column))throw Error('真值列不能重复使用：「'+column+'」');
+    used.add(column);
+    return {id,column,factor};
+  });
+}
 function validateInput(req,columns,n){
-  const data=req.data, target=req.target_column, time=req.time_column;
-  const factor=target?numericCell(req.target_factor??100):1;
+  const data=req.data,time=req.time_column,rules=bindings(req,columns);
   const interval=time?1:numericCell(req.sample_interval??1);
-  if(!Number.isFinite(factor)||factor===0)throw Error('真值倍率必须是有限非零数值');
   if(!Number.isFinite(interval)||interval<=0)throw Error('采样间隔必须为正的有限数值');
   if(new Set(columns).size!==columns.length)throw Error('每个模型输入必须对应不同的数据列');
   const scaling=columns.map((_,j)=>{
@@ -63,7 +105,7 @@ function validateInput(req,columns,n){
     if(!Number.isFinite(offset)||!Number.isFinite(scale)||scale===0)throw Error('归一化参数无效：'+f);
     return {offset,scale};
   });
-  const rowCount=data.length,times=new Float64Array(n), truths=target?new Float64Array(n):null;
+  const rowCount=data.length,times=new Float64Array(n),truths=new Map(rules.map(r=>[r.id,new Float64Array(n)]));
   let previousTime=-Infinity;
   function invalid(i,column,role,hint){
     throw Error('第'+(i+1)+'条数据，'+role+'列「'+column+'」缺失或不是有效数值。'+hint);
@@ -77,10 +119,10 @@ function validateInput(req,columns,n){
       const value=s?(raw-s.offset)/s.scale:raw;
       if(!Number.isFinite(f32(value)))throw Error('第'+(i+1)+'条数据，输入列「'+col+'」数值超出模型范围。');
     }
-    if(target){
-      const truth=numericCell(row[target])*factor;
-      if(!Number.isFinite(truth))invalid(i,target,'真值','请修正真值，或选择「不提供真实值」只看预测。');
-      if(i<n)truths[i]=truth;
+    for(const r of rules){
+      const truth=numericCell(row[r.column])*r.factor;
+      if(!Number.isFinite(truth))invalid(i,r.column,'真值','请修正真值，或选择「不提供真实值」只看预测。');
+      if(i<n)truths.get(r.id)[i]=truth;
     }
     const t=time?numericCell(row[time]):i*interval;
     if(!Number.isFinite(t))invalid(i,time||'合成时间','时间','请修正数值秒；仅在数据等间隔时可改用采样间隔。');
@@ -98,16 +140,20 @@ async function replay(req){
     const data=req.data;
     if(!Array.isArray(data)||!data.length)throw Error('数据为空');
     init(req.model);
-    const columns=features.map(f=>req.mapping?.[f]||f);
+    const mapping=req.mapping??{};
+    if(typeof mapping!=='object'||Array.isArray(mapping)||Object.keys(mapping).some(f=>!features.includes(f)))throw Error('输入映射含未声明的特征');
+    const columns=features.map(f=>Object.hasOwn(mapping,f)?mapping[f]:f);
+    if(columns.some(c=>typeof c!=='string'||!c.trim()))throw Error('每个模型输入都必须绑定数据列。');
     const warmup=numericCell(req.warmup??0),limit=numericCell(req.max_points??data.length);
     if(!Number.isInteger(warmup)||warmup<0)throw Error('不评分点数必须为非负整数');
     if(!Number.isInteger(limit)||limit<=0)throw Error('最大推理点数必须为正整数');
     const n=Math.min(limit,data.length);
     const {times,truths,scaling}=validateInput(req,columns,n);
     const started=performance.now(),points=[],durations=[];
-    let sq=0,abs=0,scored=0;
-    const runtime={status:'running',total:n,device:'browser-cpu',output_unit:model.output_unit,
-      features,warmup,memory_sampling:'浏览器不提供可靠进程RSS，内存不显示'};
+    const totals=new Map(specs.map(s=>[s.id,{sq:0,abs:0,scored:0}]));
+    const first=specs[0].id;
+    const runtime={status:'running',total:n,device:'browser-cpu',output_unit:specs[0].unit,
+      outputs:specs,features,warmup,memory_sampling:'浏览器不提供可靠进程RSS，内存不显示'};
     postMessage({type:'runtime',runtime});
     const batch=[];let lastFlush=performance.now();
     for(let i=0;i<n;i++){
@@ -118,13 +164,18 @@ async function replay(req){
         const s=scaling[j];
         return s?(v-s.offset)/s.scale:v;
       });
-      const tick=performance.now(),prediction=infer(x),dt=performance.now()-tick;
-      if(!Number.isFinite(prediction))throw Error('模型输出无效');
-      const truth=truths===null?null:truths[i],time=times[i];
-      const error=truth===null?null:prediction-truth,is_scored=truth!==null&&i>=warmup;
-      if(is_scored){sq+=error*error;abs+=Math.abs(error);scored++;}
-      const p={row:i,time,prediction,truth,error,is_scored,inference_ms:dt,memory_MiB:null,memory_peak_MiB:null,
-        features:physical,rmse:scored?Math.sqrt(sq/scored):null,mae:scored?abs/scored:null,scored};
+      const tick=performance.now(),values=infer(x),dt=performance.now()-tick,time=times[i];
+      const outputs=Object.fromEntries(specs.map((s,j)=>{
+        const prediction=values[j]*s.factor,truth=truths.get(s.id)?.[i]??null;
+        const error=truth===null?null:prediction-truth,is_scored=truth!==null&&i>=warmup;
+        if(!Number.isFinite(prediction)||error!==null&&!Number.isFinite(error))throw Error('第'+(i+1)+'条数据，输出或误差无效：'+s.id);
+        const t=totals.get(s.id);
+        if(is_scored){t.sq+=error*error;t.abs+=Math.abs(error);t.scored++;}
+        if(!Number.isFinite(t.sq)||!Number.isFinite(t.abs))throw Error('误差累计溢出：'+s.id);
+        return [s.id,{prediction,truth,error,is_scored,rmse:t.scored?Math.sqrt(t.sq/t.scored):null,mae:t.scored?t.abs/t.scored:null,scored:t.scored}];
+      }));
+      const p={row:i,time,...outputs[first],inference_ms:dt,memory_MiB:null,memory_peak_MiB:null,
+        features:physical,...(Object.hasOwn(model,'outputs')?{outputs}:{})};
       points.push(p);durations.push(dt);batch.push(p);
       if(control.speed!=='max'||performance.now()-lastFlush>35||i===n-1){postMessage({type:'points',points:batch.splice(0)});lastFlush=performance.now();}
       if(control.speed!=='max'&&i<n-1){
@@ -137,8 +188,8 @@ async function replay(req){
     if(batch.length)postMessage({type:'points',points:batch.splice(0)});
     const sorted=durations.slice().sort((a,b)=>a-b),total=durations.reduce((a,b)=>a+b,0);
     const q=p=>sorted.length?sorted[Math.round((sorted.length-1)*p)]:null;
-    const summary={...runtime,status:control.stop?'stopped':'completed',processed:points.length,scored,
-      RMSE:scored?Math.sqrt(sq/scored):null,MAE:scored?abs/scored:null,
+    const target_metrics=Object.fromEntries([...totals].map(([key,{sq,abs,scored}])=>[key,{scored,RMSE:scored?Math.sqrt(sq/scored):null,MAE:scored?abs/scored:null}]));
+    const summary={...runtime,status:control.stop?'stopped':'completed',processed:points.length,...target_metrics[first],target_metrics,
       inference_total_seconds:total/1000,inference_mean_ms:durations.length?total/durations.length:null,
       inference_min_ms:q(0),inference_max_ms:q(1),inference_p95_ms:q(.95),inference_p50_ms:q(.5),inference_p99_ms:q(.99),
       replay_wall_seconds:(performance.now()-started)/1000,memory_peak_MiB:null,memory_final_MiB:null,

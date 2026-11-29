@@ -140,9 +140,9 @@ def prepare(request, model):
     import numpy as np
     from app.storage import local, read_json
     f = load_table(local(request['data_path']), request.get('format'))
+    from app.contract import input_columns, output_specs, target_bindings
     feature_names = model['features']
-    mapping = request.get('mapping', {})
-    columns = [mapping.get(k, k) for k in feature_names]
+    columns = input_columns(model, request.get('mapping', {}))
     absent = [x for x in columns if x not in f.columns]
     if absent:
         raise ValueError('Missing feature columns: ' + ', '.join(absent))
@@ -161,17 +161,18 @@ def prepare(request, model):
             if not np.isfinite(offset) or not np.isfinite(scale) or scale == 0:
                 raise ValueError('Invalid scaler for ' + feature)
             x[:, j] = (x[:, j] - offset) / scale
-    target = request.get('target_column')
-    y = None
-    if target:
-        if target not in f.columns:
-            raise ValueError('Target column does not exist: ' + target)
-        factor = float(request.get('target_factor', 100))
-        if not np.isfinite(factor) or factor == 0:
-            raise ValueError('真值倍率必须是有限非零数值。')
+    specs = output_specs(model)
+    bindings = target_bindings(request, specs)
+    labels = {}
+    for key, (column, multiplier) in bindings.items():
+        if column not in f.columns:
+            raise ValueError('找不到真值列「' + column + '」')
+        if 'targets' in request and (column in columns or column == request.get('time_column')):
+            raise ValueError('真值列不得与输入或时间列重复：「' + column + '」')
         with np.errstate(over='ignore', invalid='ignore'):
-            y = _numeric(f[target]) * factor
-        _check_finite(y, target, '真值', '请修正真值，或选择「不提供真实值」只看预测。')
+            y = _numeric(f[column]) * multiplier
+        _check_finite(y, column, '真值', '请修正真值，或选择「不提供真实值」只看预测。')
+        labels[key] = y
     time_col = request.get('time_column')
     if time_col:
         if time_col not in f.columns:
@@ -193,4 +194,8 @@ def prepare(request, model):
     for j, col in enumerate(columns):
         _check_finite(x[:, j], col, '模型输入', '数值超出模型范围，请检查数据和归一化参数。')
     n = min(limit, len(f))
-    return x[:n], physical[:n], None if y is None else y[:n], times[:n], len(f)
+    if 'outputs' in model or 'targets' in request:
+        truth = {key: y[:n] for key, y in labels.items()}
+    else:
+        truth = next((y[:n] for y in labels.values()), None)
+    return x[:n], physical[:n], truth, times[:n], len(f)

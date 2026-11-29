@@ -69,8 +69,13 @@
    if(!j)throw Error('运行记录不存在');return j;
  }
  function csv(job){
-   const headers=['row','time','prediction','truth','error','is_scored','inference_ms'];
-   return '\uFEFF'+headers.join(',')+'\n'+job.points.map(p=>headers.map(k=>p[k]??'').join(',')).join('\n');
+   const cols=['row','time','prediction','truth','error','is_scored','inference_ms'].map(k=>[k,p=>p[k]]);
+   for(const spec of job.request?.model?.outputs||[]){
+     for(const field of ['prediction','truth','error','is_scored'])cols.push(['output.'+spec.id+'.'+field,p=>p.outputs?.[spec.id]?.[field]]);
+   }
+   for(const [i,name] of (job.request?.model?.features||[]).entries())cols.push(['input.'+(i+1)+'.'+name,p=>p.features?.[i]]);
+   const cell=v=>{const s=String(v??'');return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
+   return '\uFEFF'+cols.map(([name])=>cell(name)).join(',')+'\n'+job.points.map(p=>cols.map(([,get])=>cell(get(p))).join(',')).join('\n');
  }
  async function route(path,options){
    await initialize();const u=new URL(path,location.href),body=options?.body?JSON.parse(options.body):{};
@@ -95,7 +100,7 @@
    }
    if(action==='/api/import-data'){
      const d={id:'custom/'+id(),name:body.name,dataset:'custom',temperature:'',condition:'',kind:body.kind,path:body.path,
-       columns:body.columns,rows:body.rows,target:body.columns.includes('SOC')?'SOC':'',target_factor:body.columns.includes('SOC')?100:1,
+       columns:body.columns,rows:body.rows,numeric:body.numeric||{},target:'',target_factor:1,
        time:body.columns.includes('Step_Runtime_sec')?'Step_Runtime_sec':'',imported:true,warmup:0};
      catalog.datasets.push(d);return json(d);
    }
@@ -103,8 +108,23 @@
      if(body.adapter!=='builtin'||body.architecture!=='GRU')throw Error('在线版接收FluxScope格式GRU；PyTorch/ONNX/Python适配器使用本地版');
      const value=JSON.parse(await asset(body.weight_path));
      if(value.format!=='fluxscope.gru.fp32.v1')throw Error('请选择export_browser_model.py导出的.flux.json文件，不能直接运行.pt文件');
+     const features=value.features;
+     if(!Array.isArray(features)||!features.length||features.some(f=>typeof f!=='string'||!f.trim())||new Set(features).size!==features.length||value.tensors?.['proj.0.weight']?.shape?.[1]!==features.length)
+       throw Error('权重声明的输入特征与模型维度不一致');
+     const width=value.tensors?.['head.3.bias']?.shape?.[0],explicit=Object.hasOwn(value,'outputs');
+     if(width!==(explicit?value.outputs?.length:1)||value.tensors?.['head.3.weight']?.shape?.[0]!==width||!Number.isInteger(width)||width<1)
+       throw Error('输出维度与模型声明不一致');
+     if(explicit){
+       const ids=new Set();
+       if(!Array.isArray(value.outputs)||value.outputs.some(o=>{
+         if(typeof o?.id!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(o.id)||ids.has(o.id))return true;
+         ids.add(o.id);
+         return (o.label!=null&&(typeof o.label!=='string'||!o.label.trim()))||(o.unit!=null&&typeof o.unit!=='string')||!Number.isFinite(numericCell(o.factor??1))||numericCell(o.factor??1)===0;
+       }))throw Error('输出声明格式无效');
+     }
      const m={id:'custom_'+id(),name:body.name||'导入GRU',architecture:'GRU',adapter:'builtin',
-       features:value.features,output_factor:value.output_factor,output_unit:value.output_unit,imported:true};
+       features,output_name:value.output_name,output_factor:value.output_factor,output_unit:value.output_unit,
+       ...(explicit?{outputs:value.outputs}:{}),imported:true};
      const scalerPath='library/imported/'+id()+'/scaler.json';
      if(value.scaler)uploads.set(scalerPath,{text:JSON.stringify(value.scaler)});
      const w={id:'weight_'+id(),model_id:m.id,name:'导入权重',collection:'用户导入',path:body.weight_path,dataset:'custom',
@@ -182,6 +202,9 @@
    download.onclick=()=>window.open('https://github.com/jimjury/FluxScope/releases/latest','_blank','noopener');
    const card=document.createElement('p');card.className='hint';card.textContent='在线版：CSV/JSON数据与FluxScope GRU。Conda、Python适配器和完整模型库请下载本地版。';
    document.getElementById('assetsPage').prepend(card);
+   for(const k of ['importFeatures','importOutputName','importOutputFactor','importOutputUnit','importWarmup'])document.getElementById(k).parentElement.hidden=true;
+   document.getElementById('outputSchema').hidden=true;
+   document.getElementById('modelSchemaHint').textContent='输入、输出、单位和倍率从 .flux.json 读取，不从 CSV 猜测。';
    const adapter=document.getElementById('importAdapter');for(const o of adapter.options)o.disabled=o.value!=='builtin';
    const architecture=document.getElementById('importArchitecture');for(const o of architecture.options)o.disabled=o.value!=='GRU';
    document.getElementById('importWeightFile').accept='.json';

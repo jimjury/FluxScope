@@ -50,6 +50,7 @@ def run(request_path):
             raise ValueError('Selected environment needs PyTorch for this model')
     from app.adapters import create
     from app.dataio import prepare
+    from app.contract import output_specs, output_values
     if torch is not None:
         torch.set_num_threads(max(1, min(16, int(request.get('threads', 1)))))
         torch.manual_seed(42)
@@ -79,24 +80,30 @@ def run(request_path):
     warmup = int(request.get('warmup', 0))
     if warmup < 0:
         raise ValueError('Warmup must be non-negative')
-    factor = float(model.get('output_factor', 100))
-    if not np.isfinite(factor) or factor == 0:
-        raise ValueError('Output factor must be finite and nonzero')
+    specs = output_specs(model)
+    explicit = 'outputs' in model
+    first = specs[0]['id']
+    targets = true if isinstance(true, dict) else ({} if true is None else {first: true})
     info = {'status': 'running', 'total': len(x), 'original_rows': original_rows,
             'data_seconds': data_seconds, 'model_load_seconds': load_seconds,
             'python': sys.executable, 'torch': torch.__version__ if torch is not None else None, 'numpy': np.__version__,
             'device': device, 'pid': os.getpid(), 'warmup': warmup, 'features': model['features'],
             'weight_sha256': digest, 'baseline_memory_MiB': baseline_memory,
-            'output_unit': model.get('output_unit', '%')}
+            'output_unit': specs[0]['unit'], 'outputs': specs}
     write_json(out / 'runtime.json', info)
     input_hashes = {'data': sha(local(request['data_path'])), 'weight': digest}
     if request.get('scaler_path'):
         input_hashes['scaler'] = sha(local(request['scaler_path']))
     write_json(out / 'INPUT_SHA256.json', input_hashes)
-    headers = ['row', 'time', 'prediction', 'truth', 'error', 'is_scored', 'inference_ms', 'memory_MiB'] + model['features']
+    headers = ['row', 'time', 'prediction', 'truth', 'error', 'is_scored', 'inference_ms', 'memory_MiB']
+    fields = ('prediction', 'truth', 'error', 'is_scored')
+    target_headers = [f"output.{spec['id']}.{field}" for spec in specs for field in fields] if explicit else []
+    headers += target_headers
+    names = model['features']
+    feature_headers = [f'input.{j+1}.{name}' for j, name in enumerate(names)] if explicit or set(names) & set(headers) else names
+    headers += feature_headers
     elapsed_times = []
-    squared = absolute = 0.
-    scored = 0
+    totals = {spec['id']: [0., 0., 0] for spec in specs}
     count = 0
     control_path = out / 'control.json'
     replay_start = time.perf_counter()
@@ -116,32 +123,48 @@ def run(request_path):
             if track_cuda:
                 torch.cuda.synchronize()
             point_started = time.perf_counter()
-            value = float(predictor.predict_one(vector)) * factor
+            values = output_values(predictor.predict_one(vector), specs)
             if track_cuda:
                 torch.cuda.synchronize()
             dt = (time.perf_counter() - point_started) * 1000
-            if not np.isfinite(value):
-                raise ValueError('Model returned NaN/Infinity at row ' + str(i))
             elapsed_times.append(dt)
             if i % 16 == 0 or i == len(x) - 1:
                 current_memory = process_memory()
                 if current_memory is not None:
                     peak_memory = max(peak_memory or 0, current_memory)
-            y = None if true is None else float(true[i])
-            error = None if y is None else value - y
-            is_scored = error is not None and i >= warmup
-            if is_scored:
-                squared += error * error
-                absolute += abs(error)
-                scored += 1
-            point = {'row': i, 'time': float(times[i]), 'prediction': value, 'truth': y,
-                     'error': error, 'is_scored': is_scored, 'inference_ms': dt, 'memory_MiB': current_memory}
-            for j, feature in enumerate(model['features']):
-                point[feature] = float(physical[i, j])
+            outcomes = {}
+            for j, spec in enumerate(specs):
+                key = spec['id']
+                value = float(values[j]) * spec['factor']
+                y = float(targets[key][i]) if key in targets else None
+                error = None if y is None else value - y
+                if not np.isfinite(value) or error is not None and not np.isfinite(error):
+                    raise ValueError(f'第{i+1}条数据，输出「{key}」或误差不是有限数值。')
+                is_scored = error is not None and i >= warmup
+                tally = totals[key]
+                if is_scored:
+                    tally[0] += error * error
+                    tally[1] += abs(error)
+                    tally[2] += 1
+                    if not np.isfinite(tally[:2]).all():
+                        raise ValueError(f'输出「{key}」误差累计溢出。请检查量纲及倍率。')
+                squared, absolute, scored = tally
+                outcomes[key] = dict(prediction=value, truth=y, error=error, is_scored=is_scored,
+                                     rmse=(squared / scored) ** .5 if scored else None,
+                                     mae=absolute / scored if scored else None, scored=scored)
+            primary = outcomes[first]
+            point = {'row': i, 'time': float(times[i]), **{k: primary[k] for k in fields},
+                     'inference_ms': dt, 'memory_MiB': current_memory}
+            if explicit:
+                for key, result in outcomes.items():
+                    point.update({f'output.{key}.{k}': result[k] for k in fields})
+            for j, name in enumerate(feature_headers):
+                point[name] = float(physical[i, j])
             writer.writerow(point)
-            point.update({'rmse': (squared / scored) ** .5 if scored else None,
-                          'mae': absolute / scored if scored else None, 'scored': scored,
-                          'features': [float(v) for v in physical[i]], 'memory_peak_MiB': peak_memory})
+            point.update({k: primary[k] for k in ('rmse', 'mae', 'scored')})
+            if explicit:
+                point['outputs'] = outcomes
+            point.update(features=[float(v) for v in physical[i]], memory_peak_MiB=peak_memory)
             ef.write(json.dumps(point, ensure_ascii=True, allow_nan=False) + '\n')
             ef.flush()
             if i % 128 == 0:
@@ -161,8 +184,12 @@ def run(request_path):
                     if changed.get('paused') or changed.get('stop') or changed.get('speed') != control.get('speed'):
                         break
     arr = np.asarray(elapsed_times)
-    summary = dict(info, status='stopped' if stop else 'completed', processed=count, scored=scored,
-        RMSE=(squared / scored) ** .5 if scored else None, MAE=absolute / scored if scored else None,
+    def metrics(tally):
+        squared, absolute, scored = tally
+        return dict(scored=scored, RMSE=(squared / scored) ** .5 if scored else None,
+                    MAE=absolute / scored if scored else None)
+    summary = dict(info, status='stopped' if stop else 'completed', processed=count, **metrics(totals[first]),
+        target_metrics={key: metrics(tally) for key, tally in totals.items()},
         replay_wall_seconds=time.perf_counter() - replay_start, total_wall_seconds=time.perf_counter() - started,
         inference_total_seconds=float(arr.sum() / 1000) if len(arr) else 0,
         inference_mean_ms=float(arr.mean()) if len(arr) else None,
@@ -176,7 +203,7 @@ def run(request_path):
         memory_peak_MiB=peak_memory, memory_final_MiB=process_memory(),
         memory_sampling='worker RSS sampled every 16 points; includes interpreter/model/data, not browser; may miss short spikes',
         cuda_peak_allocated_MiB=torch.cuda.max_memory_allocated() / 1024 ** 2 if track_cuda else None,
-        timing_scope='predict_one including tensor conversion/device transfer/state update/scalar retrieval; CUDA synchronized; excludes file loading, normalization, metrics, disk, UI, pauses and playback waiting',
+        timing_scope='predict_one including tensor conversion/device transfer/state update/output retrieval; CUDA synchronized; excludes file loading, normalization, metrics, disk, UI, pauses and playback waiting',
         first_point_included=True, state_reset='once at start; warmup points are inferred but excluded from RMSE/MAE')
     write_json(out / 'summary.json', summary)
     (out / 'report.html').write_text(report(summary), encoding='utf-8')

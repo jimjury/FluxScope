@@ -303,6 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                          'dataset': 'custom', 'temperature': '', 'condition': '', 'kind': body.get('kind', 'raw'),
                          'path': body['path'], 'columns': body['columns'], 'rows': body.get('rows'),
                          'target': body.get('target', ''), 'time': body.get('time', ''),
+                         'numeric': body.get('numeric', {}),
                          'warmup': 0, 'target_factor': 1, 'format': body.get('format', {}), 'imported': True}
                     c = catalog()
                     c['datasets'].append(d)
@@ -311,32 +312,63 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(d)
             if parsed.path == '/api/import-model':
                 with LOCK:
-                    features = [s.strip() for s in body.get('features', '').split(',') if s.strip()]
-                    if not features or len(set(features)) != len(features):
-                        raise ValueError('Provide a comma-separated list of unique feature names')
+                    from app.contract import output_specs, input_columns
                     p = local(body['weight_path'])
                     if not p.is_file():
                         raise ValueError('Upload a weight file first')
-                    adapter = body.get('adapter', 'builtin')
+                    c = catalog()
+                    existing = next((x for x in c['models'] if x['id'] == body.get('existing_model_id')), None)
+                    if body.get('existing_model_id') and not existing:
+                        raise ValueError('找不到所选模型定义。')
+                    adapter = existing['adapter'] if existing else body.get('adapter', 'builtin')
                     if adapter not in ['builtin', 'torchscript', 'onnx', 'python']:
                         raise ValueError('Unknown model adapter')
+                    manifest = None
+                    if p.name.lower().endswith('.flux.json'):
+                        manifest = read_json(p)
+                        if manifest.get('format') != 'fluxscope.gru.fp32.v1':
+                            raise ValueError('无法识别 .flux.json 模型格式。')
+                        if existing:
+                            raise ValueError('自带声明的 .flux.json 请用「新建模型定义」自动登记。')
+                        adapter = 'builtin'
+                    features = (manifest.get('features') if manifest is not None else existing['features'] if existing
+                                else [s.strip() for s in body.get('features', '').split(',') if s.strip()])
+                    input_columns({'features': features}, {})
                     if adapter == 'python' and not local(body.get('plugin_path', '')).is_file():
                         raise ValueError('Upload the Python adapter .py file')
                     if body.get('scaler_path'):
                         scaler = read_json(local(body['scaler_path']))
                         if not all(k in scaler.get('offset', {}) and k in scaler.get('scale', {}) and float(scaler['scale'][k]) != 0 for k in features):
                             raise ValueError('Scaler needs nonzero scale and offset for every feature')
-                    c = catalog()
-                    existing = next((x for x in c['models'] if x['id'] == body.get('existing_model_id')), None)
                     mid = existing['id'] if existing else 'custom_' + uid()
                     m = existing or {'id': mid, 'name': body.get('name') or p.stem, 'adapter': adapter,
-                         'architecture': body.get('architecture', 'GRU'), 'features': features,
-                         'output_factor': float(body.get('output_factor', 1)), 'output_unit': body.get('output_unit', ''),
+                         'architecture': 'GRU' if manifest is not None else body.get('architecture', 'GRU'), 'features': features,
+                         'output_factor': (manifest if manifest is not None else body).get('output_factor', 1),
+                         'output_unit': (manifest if manifest is not None else body).get('output_unit', ''),
+                         'output_name': (manifest if manifest is not None else body).get('output_name') or '',
                          'plugin_path': body.get('plugin_path'), 'imported': True, 'description': '用户导入 · ' + adapter}
                     w = {'id': 'weight_' + uid(), 'model_id': mid, 'name': p.name, 'collection': '用户导入',
-                         'path': body['weight_path'], 'sha256': sha(p), 'warmup': int(body.get('warmup', 0)),
+                         'path': body['weight_path'], 'sha256': sha(p), 'warmup': int((manifest if manifest is not None else body).get('warmup', 0)),
                          'scaler': body.get('scaler_path'), 'dataset': 'custom', 'condition': '', 'temperature': '', 'imported': True}
                     if not existing:
+                        metadata = manifest if manifest is not None else body
+                        if 'outputs' in metadata:
+                            m['outputs'] = metadata['outputs']
+                            m['outputs'] = output_specs(m)
+                        elif manifest is None:
+                            m['outputs'] = [{'id': 'prediction', 'label': m['output_name'] or '预测值',
+                                             'unit': m['output_unit'], 'factor': m['output_factor']}]
+                            m['outputs'] = output_specs(m)
+                        specs = output_specs(m)
+                        if manifest is not None:
+                            tensors = manifest.get('tensors', {})
+                            if (tensors.get('proj.0.weight', {}).get('shape', [None, None])[-1] != len(features)
+                                    or tensors.get('head.3.bias', {}).get('shape') != [len(specs)]):
+                                raise ValueError('权重维度与声明的输入或输出不符。')
+                            if not w['scaler'] and manifest.get('scaler') is not None:
+                                scaler_path = Path(body['weight_path']).with_name('embedded-scaler.json').as_posix()
+                                write_json(local(scaler_path), manifest['scaler'])
+                                w['scaler'] = scaler_path
                         c['models'].append(m)
                     c['weights'].append(w)
                     archive(ROOT / 'config/catalog.json', 'import_model')

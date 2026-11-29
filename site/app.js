@@ -9,10 +9,22 @@ const selectedWeight = () => S.catalog.weights.find(x=>x.id === $('weightSelect'
 const selectedData = () => S.catalog.datasets.find(x=>x.id === $('dataSelect').value);
 const python = () => $('pythonPath').value.trim() || $('envSelect').value;
 const speed = () => speedValues[Number($('speedRange').value)];
-const unit = () => S.active || S.points.length ? (S.runtime.output_unit ?? S.runModel?.output_unit ?? '%') : (selectedModel()?.output_unit ?? '%');
-const metricUnit = () => unit();
-const displayName = value => String(value??'').replace(/final8/g,'Bottleneck-level').replace(/final128|GRU128|all128/g,'GRU-level').replace(/\bpp\b/g,'%');
-const visibleWeight = w => !/输入组合|起始长度/.test(w.collection);
+const schema = m => Array.isArray(m?.outputs)&&m.outputs.length?
+  m.outputs.map(x=>({...x,label:x.label||x.id,unit:x.unit||'',factor:x.factor??1})):
+  [{id:'prediction',label:m?.output_name||'预测值',unit:m?.output_unit||'',factor:m?.output_factor??1}];
+const focusSpec = () => (S.runOutputs||schema(selectedModel()))[0];
+const resultFor = (p,spec) => p.outputs?.[spec.id] ?? (spec.id===focusSpec().id?p:{});
+const unit = () => focusSpec().unit;
+const metricUnit = () => unit()==='%'?'百分点':unit();
+const displayName = value => String(value??'');
+const visibleWeight = () => true;
+const fold = s => String(s??'').normalize('NFKC').toLowerCase().replace(/[_\-\s]+/g,'');
+function columnMatch(name,cols){
+  if(!name)return '';
+  if(cols.includes(name))return name;
+  const matches=cols.filter(c=>fold(c)===fold(name));
+  return matches.length===1?matches[0]:'';
+}
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json','X-Flux-Token':S.token},body:JSON.stringify(body)});
   let value;
@@ -66,8 +78,7 @@ function syncSelection(origin='group', preferred){
     const compatible=all.filter(w=>w.dataset===d.dataset&&w.temperature===d.temperature&&w.condition===d.condition);
     const domain=compatible.length?compatible:all.filter(w=>w.dataset===d.dataset);
     if(!domain.some(w=>w.collection===group)){
-      const sameLayer=domain.find(w=>group.includes('GRU128')===w.collection.includes('GRU128')&&w.collection.startsWith(d.dataset==='lg'?'LG':'Panasonic'));
-      group=(sameLayer||domain[0])?.collection||group;
+      group=domain[0]?.collection||group;
     }
   }
   if(origin==='collection')group=preferred;
@@ -75,7 +86,7 @@ function syncSelection(origin='group', preferred){
   group=$('collectionSelect').value;
   const groupWeights=all.filter(w=>w.collection===group);
   const supported=S.catalog.models.filter(m=>groupWeights.some(w=>w.model_id===m.id));
-  options($('modelSelect'),supported.map(m=>({...m,name:m.architecture||m.name})),origin==='model'?preferred:mid);
+  options($('modelSelect'),supported.map(m=>({...m,name:m.name||m.architecture})),origin==='model'?preferred:mid);
   mid=$('modelSelect').value;
   const rows=groupWeights.filter(w=>w.model_id===mid);
   if(origin==='weight')wid=preferred;
@@ -91,10 +102,10 @@ function syncSelection(origin='group', preferred){
       d=selectedData();
     }
   }
-  const matches=d?.dataset==='custom'?rows:rows.filter(w=>w.dataset===d?.dataset&&w.temperature===d?.temperature&&w.condition===d?.condition);
+  const matches=d?.dataset==='custom'?rows:rows.filter(w=>w.dataset==='custom'||w.dataset===d?.dataset&&w.temperature===d?.temperature&&w.condition===d?.condition);
   const choice=origin==='weight'?matches.find(w=>w.id===wid):matches.find(w=>w.id===wid)||matches[0];
-  const names=rows.map(w=>(w.temperature?w.temperature+'℃ · ':'')+w.condition);
-  options($('weightSelect'),rows.map((w,i)=>({...w,name:names[i]+(names.filter(n=>n===names[i]).length>1?' · '+({best:'最优',common533:'固定轮次'}[w.method]||w.method||'方案'):'')})),choice?.id,'先选实验分组，再选权重');
+  const names=rows.map(w=>[w.temperature,w.condition].filter(Boolean).join(' · ')||w.name);
+  options($('weightSelect'),rows.map((w,i)=>({...w,name:names[i]+(names.filter(n=>n===names[i]).length>1?' · '+(w.method||w.name):'')})),choice?.id,'先选实验分组，再选权重');
   $('weightSelect').value=choice?.id||'';
   const w=selectedWeight(),m=selectedModel();
   $('weightSelect').disabled=!rows.length;
@@ -105,20 +116,18 @@ function syncSelection(origin='group', preferred){
     $('dataNote').textContent=(d.rows||0)+' 行';
     $('flowData').textContent=d.name;
     $('warmup').value=w?.warmup??d.warmup??0;
-    $('targetFactor').value=d.target_factor??1;
   }
-  if(m)$('flowModel').textContent=m.architecture||m.name;
+  $('flowModel').textContent=m?.name||m?.architecture||'—';
   const key=[group,m?.id,w?.id,d?.id].join('|');
-  if(S.selectionKey&&S.selectionKey!==key&&S.points.length){
+  if(S.selectionKey&&S.selectionKey!==key&&(S.run||S.points.length)){
     clearTimeout(S.timer);S.points=[];S.summary=null;S.run=null;S.runtime={};S.cursorRow=null;S.cursorPinned=false;
     $('chartTip').style.display='none';$('resultActions').classList.add('hidden');$('chartEmpty').classList.remove('hidden');
     $('chartEmpty').querySelector('b').textContent='等待数据流入';
-    S.runModel=m;if(m)resetReadout();setStatus('ready');
+    S.runModel=m;S.runOutputs=null;resetReadout();setStatus('ready');
     $('flowOutput').textContent='等待第一条观测';
   }
   S.selectionKey=key;
   buildMappings();
-  $('startBtn').disabled=!w||!d||!m;
 }
 function renderModels(preferred){
   syncSelection(preferred?'preferredModel':'group',preferred);
@@ -126,62 +135,155 @@ function renderModels(preferred){
 function renderCollections(preferred){syncSelection(preferred?'collection':'data',preferred);}
 function renderWeights(preferred){syncSelection(preferred?'weight':'group',preferred);}
 function weightChanged(chooseData=true){syncSelection(chooseData?'weight':'group',$('weightSelect').value);}
-function renderDatasets(preferred,recommend=true){
+function refreshDatasetGroups(preferred){
+  const rows=[...new Map(S.catalog.datasets.map(d=>[d.dataset,{id:d.dataset,name:d.dataset==='custom'?'用户数据':d.dataset_name||d.dataset}])).values()];
+  options($('datasetGroup'),rows,preferred??$('datasetGroup').value,'请选择数据集');
+  if(!$('datasetGroup').value&&rows.length)$('datasetGroup').value=rows[0].id;
+}
+function renderDatasets(preferred){
   const old=selectedData();
   const rows=S.catalog.datasets.filter(d=>d.dataset===$('datasetGroup').value&&d.kind===$('inputKind').value);
   options($('dataSelect'),rows,preferred||rows.find(d=>d.temperature===old?.temperature&&d.condition===old?.condition)?.id);
   syncSelection('data');
 }
 function dataChanged(){syncSelection('data');}
-function buildMappings() {
-  const m=selectedModel(), d=selectedData(), w=selectedWeight();
+function inputSelectors(){return [...$('featureMapping').querySelectorAll('select')];}
+function targetRows(){return [...$('targetMappings').querySelectorAll('.target-binding')];}
+function namedInputs(){
+  const m=selectedModel();
+  return inputSelectors().map((el,i)=>({name:m?.features[i]||el.dataset.feature,column:el.value}));
+}
+function bindOutputOptions(saved={},auto=true){
+  const m=selectedModel(), d=selectedData();
+  $('targetMappings').replaceChildren();
   if(!m||!d)return;
-  const cols=d.columns || [];
+  const columns=(d.columns||[]).filter(x=>d.numeric?.[x]?.numeric_rows!==0);
+  const occupied=new Set([...inputSelectors().map(el=>el.value),$('timeColumn').value]);
+  const available=columns.filter(c=>!occupied.has(c));
+  for(const spec of schema(m)){
+    const row=document.createElement('div');row.className='target-binding two';row.dataset.target=spec.id;
+    const label=document.createElement('label');label.textContent=spec.label+(spec.unit?' ('+spec.unit+')':'')+' · 真值列';
+    const list=document.createElement('select');list.className='truth-column';
+    const automatic=columnMatch(spec.id,available)||columnMatch(spec.label,available)||
+      (!m.outputs&&available.includes(d.target)?d.target:'');
+    const prev=Object.hasOwn(saved,spec.id)?saved[spec.id]:null;
+    const choice=prev?prev.column:(auto?automatic:'');
+    options(list,available,choice,'不提供真实值');
+    label.append(list);
+    const facLabel=document.createElement('label');facLabel.textContent='真值倍率';
+    const factor=document.createElement('input');factor.className='truth-factor';factor.type='number';factor.step='any';
+    factor.value=prev?.factor??(d.target&&choice===d.target?d.target_factor??1:1);
+    factor.title='将数据列换算成图表上的单位；例如 0–1 转为 % 填 100';
+    facLabel.append(factor);row.append(label,facLabel);$('targetMappings').append(row);
+    list.onchange=()=>handleMappingState();
+    factor.oninput=()=>handleMappingState();
+  }
+}
+function currentTargets(includeEmpty=false){
+  return Object.fromEntries(targetRows().flatMap(r=>{
+    const column=r.querySelector('select').value, factor=Number(r.querySelector('input').value);
+    return (column||includeEmpty)?[[r.dataset.target,{column,factor}]]:[];
+  }));
+}
+function buildMappings() {
+  const m=selectedModel(),d=selectedData(),w=selectedWeight();
   $('featureMapping').replaceChildren();
-  m.features.forEach((feature,i)=>{
-    const label=document.createElement('label');label.textContent='特征 '+(i+1)+' · '+feature;
+  const cols=d?.columns||[];
+  for(const [i,feature] of (m?.features||[]).entries()){
+    const label=document.createElement('label');label.textContent='必需输入 '+(i+1)+' · '+feature;
     const el=document.createElement('select');el.dataset.feature=feature;
-    options(el,cols.map(x=>({id:x,name:x})),feature,'请选择输入列');
+    options(el,cols,columnMatch(feature,cols),'请选择数据列');
+    el.onchange=()=>{bindOutputOptions(currentTargets(true));handleMappingState();};
     label.append(el);$('featureMapping').append(label);
-  });
-  options($('targetColumn'),cols.map(x=>({id:x,name:x})),d.target || (cols.includes('SOC')?'SOC':''),'不提供真实值');
-  options($('timeColumn'),cols.map(x=>({id:x,name:x})),d.time || (cols.includes('Step_Runtime_sec')?'Step_Runtime_sec':''),'按行生成时间');
+  }
+  const time=columnMatch(d?.time,cols)||columnMatch('time_s',cols)||columnMatch('Step_Runtime_sec',cols);
+  options($('timeColumn'),cols,time||columnMatch('time',cols),'按行生成时间');
   const paths=[...new Set([...S.catalog.datasets.map(x=>x.scaler),...S.catalog.weights.map(x=>x.scaler)].filter(Boolean))];
-  options($('scalerSelect'),paths.map(x=>({id:x,name:x.replace('library/scalers/','')})),d.scaler || w?.scaler || '','不使用归一化转换');
-  if($('inputKind').value==='normalized')$('scalerSelect').disabled=true;else $('scalerSelect').disabled=S.active;
+  options($('scalerSelect'),paths.map(x=>({id:x,name:x.split('/').pop()})),d?.scaler||w?.scaler||'','不使用归一化转换');
+  $('scalerSelect').disabled=$('inputKind').value==='normalized'||S.active;
+  bindOutputOptions();
+  handleMappingState();
+}
+function mappingError(){
+  const m=selectedModel(),d=selectedData(),w=selectedWeight();
+  if(!m||!d||!w)return '请先选择模型、权重和测试序列。';
+  const inputs=namedInputs(),missing=inputs.filter(f=>!f.column);
+  if(inputs.length!==m.features.length||missing.length)return '未配齐 '+m.features.length+' 个必需输入：'+missing.map(f=>f.name).join('、');
+  if(new Set(inputs.map(f=>f.column)).size!==inputs.length)return '每个必需输入必须使用不同的数据列。';
+  const targets=Object.values(currentTargets()),targetNames=targets.map(t=>t.column);
+  if(new Set(targetNames).size!==targets.length)return '不同输出不可重复绑定同一真值列。';
+  if(targets.some(t=>!Number.isFinite(t.factor)||t.factor===0))return '真值倍率必须为有限非零数值。';
+  return '';
+}
+function handleMappingState(){
+  const m=selectedModel(),err=mappingError(),numInputs=m?.features.length||0;
+  const status=$('mappingStatus');status.textContent=err||'已配齐 '+numInputs+' 个模型输入。';
+  const numeric=selectedData()?.numeric;
+  const flagged=[...namedInputs().map(x=>x.column),...Object.values(currentTargets()).map(x=>x.column)].filter(c=>numeric?.[c]?.missing_rows>0);
+  if(!err&&flagged.length)status.textContent+=' 有空白或非数值：'+[...new Set(flagged)].join('、')+'。开始前会核验。';
+  status.classList.toggle('error-text',!!err);
+  $('dataNote').textContent=(selectedData()?.rows!=null?selectedData().rows+' 行 · ':'')+(err||'已匹配 '+numInputs+' 个必需输入');
+  if(!S.active)$('startBtn').disabled=!!err;
   updateScoreNote();
-  if(!S.active && !S.points.length)buildFeatureCharts(m.features);
-  $('inputSignalNote').textContent=$('inputKind').value==='raw'?'输入文件原始数值':'已归一化数值';
+  if(!S.active&&!S.points.length&&!S.run){
+    buildFeatureCharts(namedInputs());
+    renderTargets(schema(m));
+  }
+  $('inputSignalNote').textContent=$('inputKind').value==='raw'?'显示映射后、缩放前的输入值':'显示文件中的已归一化值';
 }
 function updateScoreNote(){
-  const warmup=Number($('warmup').value);
-  $('scoreNote').textContent=!$('targetColumn').value?'仅预测，不计算 RMSE 或 MAE':
-    (warmup?'前'+warmup+'点积累状态，不计入误差':'从第一条观测开始评分');
+  const warmup=Number($('warmup').value),targets=Object.keys(currentTargets()).length;
+  $('scoreNote').textContent=!targets?'仅预测，不计算 RMSE 或 MAE':
+    '已绑定 '+targets+' 个真值'+(warmup?' · 前 '+warmup+' 点不计分':' · 从首点评分');
 }
 function buildFeatureCharts(features) {
   $('featureCharts').replaceChildren();
-  $('featureCharts').style.gridTemplateColumns='repeat('+Math.min(features.length,4)+',minmax(0,1fr))';
-  features.forEach((feature,i)=>{
+  features.forEach((value,i)=>{
+    const feature=typeof value==='string'?{name:value,column:value}:value;
     const c=document.createElement('div');c.className='feature-chart';
-    c.innerHTML='<header><span>'+esc({Voltage_V:'电压 / V',Current_A:'电流 / A',T:'温度 / ℃'}[feature]||feature)+'</span><b id="featureValue'+i+'">—</b></header><canvas id="featureCanvas'+i+'"></canvas>';
+    const title=feature.column&&feature.column!==feature.name?feature.name+' ← '+feature.column:feature.name;
+    c.innerHTML='<header><span title="'+esc(title)+'">'+esc(title)+'</span><b id="featureValue'+i+'">—</b></header><canvas id="featureCanvas'+i+'" aria-label="'+esc(title)+'"></canvas>';
     $('featureCharts').append(c);
   });scheduleDraw();
 }
 function requestBody() {
-  const mapping={};
-  $('featureMapping').querySelectorAll('select').forEach(el=>mapping[el.dataset.feature]=el.value);
-  if(Object.values(mapping).some(x=>!x))throw new Error('请为每个模型特征选择对应数据列。');
-  const d=selectedData(),m=selectedModel(),w=selectedWeight();
-  if(!d||!m||!w)throw new Error('请选择模型、权重和测试序列。');
-  const warmup=Number($('warmup').value),factor=$('targetColumn').value?Number($('targetFactor').value):1;
+  const err=mappingError();if(err)throw new Error(err);
+  const mapping=Object.fromEntries(namedInputs().map(x=>[x.name,x.column]));
+  const d=selectedData(),m=selectedModel(),w=selectedWeight(),targets=currentTargets();
+  const warmup=Number($('warmup').value);
   if(!Number.isInteger(warmup)||warmup<0)throw new Error('不评分点数必须为非负整数。');
-  if(!Number.isFinite(factor)||factor===0)throw new Error('真实值倍率必须为有限非零数值。');
-  return {python:python(),model_id:m.id,weight_id:w.id,dataset_id:d.id,mapping,
-    input_kind:$('inputKind').value,scaler_path:$('scalerSelect').value,
-    target_column:$('targetColumn').value,time_column:$('timeColumn').value,target_factor:factor,
-    warmup,max_points:$('maxPoints').value?Number($('maxPoints').value):null,
+  return {python:python(),model_id:m.id,weight_id:w.id,dataset_id:d.id,mapping,targets,
+    input_kind:$('inputKind').value,scaler_path:$('inputKind').value==='normalized'?'':$('scalerSelect').value,
+    time_column:$('timeColumn').value,warmup,max_points:$('maxPoints').value?Number($('maxPoints').value):null,
     sample_interval:Number($('sampleInterval').value),threads:Number($('threads').value),device:$('deviceSelect').value,
     speed:speed(),format:d.format||{},trusted_model:$('trustedModel')?.checked||false};
+}
+function renderTargets(specs){
+  const primary=specs[0];
+  $('readoutTitle').textContent='当前预测 · '+primary.label;
+  $('lcdUnit').textContent=primary.unit;
+  $('mainChart').setAttribute('aria-label',primary.label+' 的预测与真值');
+  $('extraTargets').replaceChildren();
+  specs.slice(1).forEach((spec,i)=>{
+    const card=document.createElement('article');card.className='card target-card';
+    const heading=spec.label+(spec.unit?' · '+spec.unit:'');
+    card.innerHTML='<div class="card-head"><h3>'+esc(heading)+'</h3><button class="icon-btn" type="button" title="保存曲线 PNG">↓</button></div>'+
+      '<canvas id="targetCanvas'+i+'" aria-label="'+esc(spec.label)+' 的预测与真值"></canvas><p class="target-metrics" id="targetMetrics'+i+'">等待预测</p>';
+    card.querySelector('button').onclick=()=>savePlot('targetCanvas'+i,spec.id);
+    $('extraTargets').append(card);
+  });scheduleDraw();
+}
+function savePlot(id,suffix){
+  const a=document.createElement('a');a.download='FluxScope_'+(S.run||'chart')+'_'+suffix+'.png';
+  a.href=$(id).toDataURL('image/png');a.click();toast('曲线已下载');
+}
+function renderTargetMetrics(pt){
+  (S.runOutputs||[]).slice(1).forEach((spec,i)=>{
+    const p=resultFor(pt,spec),metric=S.summary?.target_metrics?.[spec.id],u=spec.unit==='%'?'百分点':spec.unit;
+    $('targetMetrics'+i).textContent='预测 '+num(p.prediction)+' '+spec.unit+' · 真值 '+num(p.truth)+
+      ' · RMSE '+num(metric?.RMSE??p.rmse)+' '+u+' · MAE '+num(metric?.MAE??p.mae)+' '+u+
+      ' · 已评分 '+(metric?.scored??p.scored??0)+' 点';
+  });
 }
 function setStatus(status) {
   const labels={ready:['准备就绪','READY TO OBSERVE'],loading:['载入环境与模型','INITIALIZING'],running:['正在逐点推理','STREAMING'],finalizing:['正在保存结果','FINALIZING'],paused:['已暂停','PAUSED'],stopping:['正在停止','STOPPING'],completed:['推理完成','COMPLETE'],stopped:['已停止 · 部分结果','STOPPED'],failed:['运行失败','FAILED'],interrupted:['运行中断','INTERRUPTED']};
@@ -194,15 +296,15 @@ function setStatus(status) {
 function lockControls(locked) {
   document.querySelectorAll('.config-panel select,.config-panel input,.config-panel button,#advancedBody select,#advancedBody input,#advancedBody button').forEach(el=>el.disabled=locked);
   $('startBtn').disabled=locked;$('stopBtn').disabled=!locked;$('pauseBtn').disabled=!locked;
-  if(!locked)$('scalerSelect').disabled=$('inputKind').value==='normalized';
+  if(!locked){$('scalerSelect').disabled=$('inputKind').value==='normalized';$('startBtn').disabled=!!mappingError();}
 }
 async function start() {
   const body=requestBody();
   if((selectedWeight().imported||selectedModel().imported)&&!body.trusted_model)throw new Error('请在模型说明中确认你信任此导入模型。');
   S.cursorRow=null;S.cursorPinned=false;S.points=[];S.offset=0;S.summary=null;S.runtime={};S.total=body.max_points?Math.min(body.max_points,selectedData().rows):selectedData().rows;
-  S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.runModel=structuredClone(selectedModel());S.requestWarmup=body.warmup;S.started=Date.now();
+  S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.runModel=structuredClone(selectedModel());S.runOutputs=schema(S.runModel);S.requestWarmup=body.warmup;S.started=Date.now();
   $('resultActions').classList.add('hidden');$('chartEmpty').classList.remove('hidden');$('chartEmpty').querySelector('b').textContent='正在载入推理环境';
-  buildFeatureCharts(S.runModel.features);resetReadout();lockControls(true);setStatus('loading');showTab('studio');
+  buildFeatureCharts(namedInputs());renderTargets(S.runOutputs);resetReadout();lockControls(true);setStatus('loading');showTab('studio');
   try{
     const result=await api('/api/start',body);S.run=result.id;S.active=true;S.paused=false;
     $('pauseBtn').textContent='Ⅱ 暂停';log('运行 '+result.id+'；'+selectedWeight().name);
@@ -213,8 +315,8 @@ async function start() {
 function resetReadout() {
   ['lcdValue','truthValue','errorValue','pointLatency','rmseValue','maeValue','meanLatency','memoryValue','totalCompute','wallTime','minMaxTime','p95Time','peakMemory'].forEach(id=>$(id).textContent='—');
   $('pointCounter').textContent='0';$('progressBar').value=0;$('progressPercent').textContent='0%';
-  $('lcdBar').style.width='0';$('lcdUnit').textContent=S.runModel.output_unit||'';
-  document.querySelectorAll('.metric-unit').forEach(el=>el.textContent=S.runModel.output_unit||'');
+  $('lcdBar').style.width='0';$('lcdUnit').textContent=unit();
+  document.querySelectorAll('.metric-unit').forEach(el=>el.textContent=metricUnit());
 }
 async function poll(runId) {
   if(S.run!==runId)return;
@@ -247,9 +349,9 @@ async function poll(runId) {
 }
 function updateReadout(){
   const p=S.points[S.points.length-1];if(!p)return;
-  const u=unit(),display=u==='%'?Math.max(0,Math.min(100,p.prediction)):p.prediction;$('lcdValue').textContent=num(display);$('lcdUnit').textContent=u;
-  $('lcdIndex').textContent='#'+(p.row+1);$('lcdState').textContent=display!==p.prediction?'原始预测 '+num(p.prediction)+'%':(p.is_scored?'正在评分':p.truth==null?'仅预测 · 不评分':'初始化 · 不评分');
-  $('lcdTime').textContent=num(p.time)+' s';$('lcdBar').style.width=Math.max(0,Math.min(100,p.prediction))+'%';
+  const u=unit();$('lcdValue').textContent=num(p.prediction);$('lcdUnit').textContent=u;
+  $('lcdIndex').textContent='#'+(p.row+1);$('lcdState').textContent=(p.is_scored?'正在评分':p.truth==null?'仅预测 · 不评分':'初始化 · 不评分');
+  $('lcdTime').textContent=num(p.time)+' s';renderTargetMetrics(p);
   $('truthValue').textContent=p.truth==null?'未提供':num(p.truth)+u;
   $('errorValue').textContent=p.error==null?'—':(p.error>0?'+':'')+num(p.error)+' '+metricUnit();
   $('pointLatency').textContent=num(p.inference_ms,3)+' ms';
@@ -266,7 +368,7 @@ function updateReadout(){
   const ratio=S.total?Math.min(100,S.points.length/S.total*100):0;
   $('progressText').textContent=S.points.length.toLocaleString()+' / '+(S.total?.toLocaleString()||'—');
   $('progressPercent').textContent=num(ratio,1)+'%';$('progressBar').value=ratio;
-  S.runModel.features.forEach((_,i)=>{if($('featureValue'+i))$('featureValue'+i).textContent=num(p.features[i]);});
+  (S.runModel?.features||[]).forEach((_,i)=>{if($('featureValue'+i))$('featureValue'+i).textContent=num(p.features[i]);});
 }
 function renderSummary(){
   const s=S.summary;if(!s)return;
@@ -277,7 +379,7 @@ function renderSummary(){
   $('p95Time').textContent=num(s.inference_p95_ms,3)+' ms';$('peakMemory').textContent=num(s.memory_peak_MiB)+' MiB';
   $('memoryValue').textContent=num(s.memory_final_MiB);
   const last=S.points[S.points.length-1];
-  $('lcdState').textContent=last&&unit()==='%'&&(last.prediction<0||last.prediction>100)?'原始预测 '+num(last.prediction)+'%':(s.status==='completed'?'已完成':'已停止');
+  $('lcdState').textContent=s.status==='completed'?'已完成':'已停止';if(last)renderTargetMetrics(last);
 }
 async function control(body){if(S.run&&S.active)return api('/api/control',{id:S.run,...body});}
 function renderLibrary(){
@@ -289,7 +391,7 @@ function renderLibrary(){
       const m=S.catalog.models.find(x=>x.id===select.value);if(!m)return;
       $('importFeatures').value=m.features.join(',');$('importAdapter').value=m.adapter;
       $('importArchitecture').value=m.architecture||'GRU';$('importOutputFactor').value=m.output_factor;
-      $('importOutputUnit').value=m.output_unit||'';
+      $('importOutputUnit').value=m.output_unit||'';$('importOutputName').value=m.output_name||'';
     };
     const archiveButton=document.createElement('button');archiveButton.id='archiveImportedWeight';archiveButton.className='secondary full';archiveButton.textContent='归档左侧当前选中的用户权重配置';
     $('importModelBtn').after(archiveButton);
@@ -306,7 +408,7 @@ function renderLibrary(){
 }
 async function loadHistory(){
   const rows=await api('/api/history');
-  $('historyList').innerHTML=rows.length?rows.map(r=>'<article class="card history-row"><div><h3>'+esc(r.id)+'</h3><p>'+esc(displayName(r.model))+' · '+esc(r.dataset_id)+' · '+esc(r.status)+'</p></div><div><span class="history-summary">RMSE '+num(r.summary?.RMSE)+' / MAE '+num(r.summary?.MAE)+'</span><button class="secondary" data-load-run="'+esc(r.id)+'">查看曲线</button><button class="secondary" data-run-report="'+esc(r.id)+'">报告 ↗</button><button class="secondary danger-btn" data-delete-run="'+esc(r.id)+'">删除</button></div></article>').join(''):'<div class="card form-card"><p>还没有运行记录。开始第一次观测后，记录会保存在这里。</p></div>';
+  $('historyList').innerHTML=rows.length?rows.map(r=>'<article class="card history-row"><div><h3>'+esc(r.id)+'</h3><p>'+esc(displayName(r.model))+' · '+esc(r.dataset_id)+' · '+esc(r.status)+'</p></div><div><span class="history-summary">RMSE '+esc(r.summary?.outputs?.length>1?r.summary.outputs.map(o=>o.label+': '+num(r.summary.target_metrics?.[o.id]?.RMSE)).join(' / '):num(r.summary?.RMSE)+' / MAE '+num(r.summary?.MAE))+'</span><button class="secondary" data-load-run="'+esc(r.id)+'">查看曲线</button><button class="secondary" data-run-report="'+esc(r.id)+'">报告 ↗</button><button class="secondary danger-btn" data-delete-run="'+esc(r.id)+'">删除</button></div></article>').join(''):'<div class="card form-card"><p>还没有运行记录。开始第一次观测后，记录会保存在这里。</p></div>';
 }
 async function loadRun(id){
   if(S.active)throw new Error('请先结束当前运行，再查看历史曲线。');
@@ -318,15 +420,16 @@ async function loadRun(id){
     syncSelection('collection',w.collection);
     syncSelection('model',w.model_id);
     syncSelection('weight',w.id);
-    $('warmup').value=req.warmup??0;$('targetFactor').value=req.target_factor??1;
-    $('targetColumn').value=req.target_column||'';$('timeColumn').value=req.time_column||'';updateScoreNote();
+    $('warmup').value=req.warmup??0;$('timeColumn').value=req.time_column||'';
     $('scalerSelect').value=req.scaler_path||'';
     for(const el of $('featureMapping').querySelectorAll('select'))el.value=req.mapping?.[el.dataset.feature]||el.dataset.feature;
-    $('maxPoints').value=req.max_points||'';
+    const specs=schema(req.model);
+    bindOutputOptions(req.targets||Object.fromEntries(specs.map((spec,i)=>[spec.id,{column:i===0?req.target_column||'':'',factor:req.target_factor??1}])),false);
+    handleMappingState();$('maxPoints').value=req.max_points||'';
   }
-  S.run=id;S.offset=0;S.points=[];S.summary=info.summary;S.runtime=info.runtime;S.runModel=info.request.model;S.requestWarmup=info.request.warmup;
+  S.run=id;S.offset=0;S.points=[];S.summary=info.summary;S.runtime=info.runtime;S.runModel=info.request.model;S.runOutputs=info.runtime?.outputs?.length?info.runtime.outputs:schema(S.runModel);S.requestWarmup=info.request.warmup;
   S.latencyTotal=0;S.min=Infinity;S.max=0;S.peak=null;S.total=info.runtime.total;S.started=Date.now();
-  buildFeatureCharts(S.runModel.features);$('chartWindow').value='all';showTab('studio');
+  buildFeatureCharts(S.runModel.features.map(name=>({name,column:req.mapping?.[name]||name})));renderTargets(S.runOutputs);resetReadout();$('chartWindow').value='all';showTab('studio');
   poll(id);log('查看历史运行 '+id);
 }
 async function download(path){
@@ -350,29 +453,47 @@ async function importData(){
     const f=await upload($('importDataFile').files[0]);
     const format={sheet:$('importSheet').value,array_key:$('arrayKey').value,array_columns:$('arrayColumns').value};
     const p=await api('/api/preview',{python:python(),data_path:f.path,format});
-    const d=await api('/api/import-data',{path:f.path,name:$('importDataName').value||f.name,kind:$('importDataKind').value,columns:p.columns,rows:p.rows,format});
-    S.catalog=await api('/api/catalog');$('datasetGroup').value='custom';$('inputKind').value=d.kind;renderDatasets(d.id,false);
+    const d=await api('/api/import-data',{path:f.path,name:$('importDataName').value||f.name,kind:$('importDataKind').value,columns:p.columns,rows:p.rows,numeric:p.numeric,format});
+    S.catalog=await api('/api/catalog');refreshDatasetGroups('custom');$('inputKind').value=d.kind;renderDatasets(d.id,false);
     const flagged=Object.entries(p.numeric??{}).filter(([,v])=>v.missing_rows>0).map(([k,v])=>k+'（'+v.missing_rows+' 条）');
     const warning=flagged.length?' 检测到空白或非数值：'+flagged.join('、')+'。推理前会检查所选列。':'';
     $('importDataResult').textContent='已登记 '+p.rows+' 行；列：'+p.columns.join(' / ')+'。'+warning;
     toast(flagged.length?'数据已导入，部分列有空白或非数值，请查看导入提示。':'数据已导入，可在左侧设置列映射。');
   }finally{btn.disabled=false;}
 }
+function addOutput(){
+  const row=document.createElement('div');row.className='output-row';
+  row.innerHTML='<label>目标 ID<input data-out="id" placeholder="例如 SOH"></label><label>名称<input data-out="label" placeholder="可选"></label>'+
+    '<label>单位<input data-out="unit" placeholder="可选"></label><label>倍率<input data-out="factor" type="number" step="any" value="1"></label>'+
+    '<button type="button" class="secondary" aria-label="移除此目标">移除</button>';
+  row.querySelector('button').onclick=()=>row.remove();
+  $('outputRows').append(row);row.querySelector('input').focus();
+}
+function modelOutputs(){
+  const rows=[...$('outputRows').querySelectorAll('.output-row')].map(row=>{
+    const f=k=>row.querySelector('[data-out='+k+']').value.trim();
+    return {id:f('id'),label:f('label')||f('id'),unit:f('unit'),factor:Number(f('factor'))};
+  });
+  if(rows.some(x=>!x.id||!Number.isFinite(x.factor)||x.factor===0))throw new Error('每个输出都需要目标 ID 和有效的非零倍率。');
+  return rows;
+}
 async function importModel(){
   const btn=$('importModelBtn');btn.disabled=true;$('importModelResult').textContent='正在上传模型资源…';
   try{
-    const w=await upload($('importWeightFile').files[0]);
+    const file=$('importWeightFile').files[0],fromManifest=/\.flux\.json$/i.test(file?.name||'');
+    const outputs=fromManifest?[]:modelOutputs();
+    const w=await upload(file);
     const plugin=$('importPluginFile').files[0]?await upload($('importPluginFile').files[0]):null;
     const scaler=$('importScalerFile').files[0]?await upload($('importScalerFile').files[0]):null;
     const existing=S.catalog.models.find(x=>x.id===$('importExistingModel').value);
-    const result=await api('/api/import-model',{existing_model_id:$('importExistingModel').value,name:$('importModelName').value,adapter:$('importAdapter').value,architecture:$('importArchitecture').value,
+    const result=await api('/api/import-model',{existing_model_id:fromManifest?'':$('importExistingModel').value,name:$('importModelName').value,adapter:$('importAdapter').value,architecture:$('importArchitecture').value,
       features:existing?existing.features.join(','):$('importFeatures').value,weight_path:w.path,plugin_path:plugin?.path||existing?.plugin_path,scaler_path:scaler?.path,
-      output_factor:Number($('importOutputFactor').value),output_unit:$('importOutputUnit').value,warmup:Number($('importWarmup').value)});
+      output_name:$('importOutputName').value.trim(),output_factor:Number($('importOutputFactor').value),output_unit:$('importOutputUnit').value,warmup:Number($('importWarmup').value),...(outputs.length&&!existing?{outputs}:{})});
     S.catalog=await api('/api/catalog');renderModels(result.model.id);renderCollections('用户导入');renderWeights(result.weight.id);renderLibrary();
     $('importModelResult').textContent='已登记 '+result.model.name+'。首次运行前需确认信任导入文件。';toast('模型和权重已加入资源库。');
   }finally{btn.disabled=false;}
 }
-function drawCanvas(canvas, points, series, small=false){
+function drawCanvas(canvas, points, series, small=false,axisTitle=''){
   if(!canvas||!canvas.clientWidth)return;
   const ratio=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
   if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);}
@@ -383,7 +504,7 @@ function drawCanvas(canvas, points, series, small=false){
   let low=Infinity,high=-Infinity;
   for(const p of points)for(const s of series){const v=s.value(p);if(v!=null&&Number.isFinite(v)){low=Math.min(low,v);high=Math.max(high,v);}}
   const empty=!Number.isFinite(low);
-  if(empty){low=0;high=100;}
+  if(empty){low=0;high=1;}
   let span=high-low;if(span<1e-8)span=Math.max(Math.abs(high)*.05,1);
   if(!empty){low-=span*.12;high+=span*.12;}
   const t0=points.length?points[0].time:0,t1=points.length>1?points[points.length-1].time:t0+60;
@@ -393,7 +514,7 @@ function drawCanvas(canvas, points, series, small=false){
   for(let i=0;i<=(small?2:4);i++){const y=pad.t+ph*i/(small?2:4);ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();if(!small)ctx.fillText(num(high-(high-low)*i/4,1),pad.l-14,y+3);}
   if(!small){
     ctx.textAlign='left';ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
-    ctx.fillText(unit()==='%'?'SOC (%)':(unit()||'预测值'),pad.l,14);
+    if(axisTitle)ctx.fillText(axisTitle,pad.l,14,Math.max(20,pw));
     ctx.fillStyle=muted;
     const ticks=pw<420?3:4;
     for(let i=0;i<=ticks;i++){
@@ -433,8 +554,11 @@ function drawCanvas(canvas, points, series, small=false){
 function visiblePoints(){const n=$('chartWindow').value;return n==='all'?S.points:S.points.slice(-Number(n));}
 function draw(){
   const css=getComputedStyle(document.documentElement),accent=css.getPropertyValue('--accent').trim(),orange=css.getPropertyValue('--orange').trim(),pts=visiblePoints();
-  drawCanvas($('mainChart'),pts,[{value:p=>p.truth,color:orange},{value:p=>p.prediction,color:accent}]);
-  const features=S.runModel?.features||selectedModel()?.features||[];
+  const specs=S.runOutputs||schema(selectedModel());
+  specs.forEach((o,i)=>drawCanvas($(i?'targetCanvas'+(i-1):'mainChart'),pts,[
+    {value:p=>resultFor(p,o).truth,color:orange},{value:p=>resultFor(p,o).prediction,color:accent}
+  ],false,o.label+(o.unit?' ('+o.unit+')':'')));
+  const features=S.run?S.runModel?.features||[]:selectedModel()?.features||[];
   features.forEach((_,i)=>drawCanvas($('featureCanvas'+i),pts,[{value:p=>p.features?.[i],color:[accent,'#9a8b60','#6993a1','#9976a0'][i%4]}],true));
   drawCanvas($('errorChart'),pts,[{value:p=>p.error,color:orange}],true);
 }
@@ -459,8 +583,8 @@ function bind(){
   document.body.append(results);results.append($('resultActions'),document.querySelector('.event-card'));
   const resultButton=document.createElement('button');resultButton.className='secondary';resultButton.id='openResults';resultButton.textContent='结果 / 日志';
   $('themeToggle').before(resultButton);resultButton.onclick=()=>$('resultsDialog').showModal();$('closeResults').onclick=()=>results.close();
-  document.querySelector('.readout-foot').textContent='仪表显示0–100% · 原值与误差完整保留';
-  document.querySelectorAll('.metric-unit').forEach(el=>el.textContent='%');
+  document.querySelector('.readout-foot').textContent='不裁剪预测；按目标单位显示。';
+  document.querySelector('.lcd-meter').hidden=true;
   const cleanText=document.createTreeWalker($('guidePage'),NodeFilter.SHOW_TEXT);
   while(cleanText.nextNode())cleanText.currentNode.textContent=displayName(cleanText.currentNode.textContent);
   const residual=document.createElement('div');residual.className='residual-chart';residual.innerHTML='<span>逐点误差</span><canvas id="errorChart" aria-label="当前观测区间预测误差"></canvas>';
@@ -476,7 +600,13 @@ function bind(){
   $('inputKind').onchange=()=>renderDatasets();
   $('dataSelect').onchange=()=>dataChanged();
   $('warmup').oninput=updateScoreNote;
-  $('targetColumn').onchange=updateScoreNote;
+  $('timeColumn').onchange=()=>{bindOutputOptions(currentTargets(true));handleMappingState();};
+  $('addOutput').onclick=addOutput;
+  $('importWeightFile').onchange=()=>{
+    if(S.browserEdition)return;
+    const manifest=/\.flux\.json$/i.test($('importWeightFile').files[0]?.name||'');
+    $('modelSchemaHint').textContent=manifest?'此文件的输入、输出、单位和倍率会自动读取。':'按模型实际结构声明输入和输出。真值绑定不会改变模型输出。';
+  };
   $('envSelect').onchange=()=>{$('pythonPath').value=$('envSelect').value;$('probeResult').textContent='';};
   $('startBtn').onclick=guard(start);
   $('pauseBtn').onclick=guard(async()=>{S.paused=!S.paused;await control({paused:S.paused});$('pauseBtn').textContent=S.paused?'▶ 继续':'Ⅱ 暂停';setStatus(S.paused?'paused':'running');log(S.paused?'已暂停；隐藏状态保留。':'继续当前序列。');});
@@ -485,7 +615,7 @@ function bind(){
   $('themeToggle').onclick=()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';scheduleDraw();};
   $('chartWindow').onchange=()=>{S.cursorRow=null;S.cursorPinned=false;$('chartTip').style.display='none';scheduleDraw();};
   window.addEventListener('resize',scheduleDraw);
-  $('saveChart').onclick=()=>{const a=document.createElement('a');a.download='FluxScope_'+(S.run||'chart')+'.png';a.href=$('mainChart').toDataURL('image/png');a.click();toast('曲线已下载');};
+  $('saveChart').onclick=()=>savePlot('mainChart',focusSpec().id);
   $('scanEnvs').onclick=guard(async()=>{const r=await api('/api/envs');options($('envSelect'),r.envs.map(x=>({id:x.path,name:x.name})),python());toast('已扫描 '+r.envs.length+' 个Python环境。');});
   $('probeBtn').onclick=guard(async()=>{const b=$('probeBtn');b.disabled=true;$('probeResult').textContent='正在检测依赖与硬件…';try{const p=await api('/api/probe',{python:python()});$('probeResult').textContent='Python '+p.version+' · CUDA '+(p.cuda?'可用':'不可用')+' · '+Object.entries(p.packages).map(([k,v])=>k+': '+v).join(' / ');}finally{b.disabled=false;}});
   $('previewBtn').onclick=guard(async()=>{const b=$('previewBtn');b.disabled=true;try{const d=selectedData();const p=await api('/api/preview',{python:python(),data_path:d.path,format:d.format||{}});$('statsContent').innerHTML='<p>'+p.rows+' 行 · '+p.columns.length+' 列</p><div class="table-scroll"><table><tr>'+p.columns.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr>'+p.sample.map(r=>'<tr>'+p.columns.map(c=>'<td>'+esc(r[c])+'</td>').join('')+'</tr>').join('')+'</table></div><pre>'+esc(JSON.stringify(p.numeric,null,2))+'</pre>';$('statsDialog').showModal();}finally{b.disabled=false;}});
@@ -530,14 +660,11 @@ function bind(){
 }
 async function boot(){
   bind();
-  const r=await api('/api/bootstrap');S.token=r.token;S.catalog=r.catalog;
+  const r=await api('/api/bootstrap');S.token=r.token;S.catalog=r.catalog;S.browserEdition=r.root?.startsWith('GitHub Pages');
   $('version').textContent='v'+r.version;$('footerPath').textContent=r.root;
   options($('envSelect'),r.envs.map(x=>({id:x.path,name:x.name})),r.settings.python||r.envs.find(x=>x.current)?.path);
   $('pythonPath').value=$('envSelect').value;
-  const preferred=S.catalog.models.find(x=>x.architecture==='GRU'&&x.features.length===3)?.id;
-  renderModels(preferred);
-  $('collectionSelect').value='Panasonic · final8';renderWeights();
-  renderDatasets('first/-10/UDDS/raw',true);weightChanged(false);
+  refreshDatasetGroups();renderDatasets();
   $('assetCount').textContent=S.catalog.weights.length+' 套配置';renderLibrary();scheduleDraw();
   log('本地观测台就绪。当前资源：'+S.catalog.models.length+'种模型 / '+S.catalog.weights.length+'项权重配置 / '+S.catalog.datasets.length+'份数据。');
 }
