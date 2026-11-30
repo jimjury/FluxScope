@@ -128,3 +128,9 @@
 - 模型固定输入结构和输出语义；数据界面映射必需输入及独立可选真值，不假设 SOC 或三输入。
 - 动态绘制输入信号与多个输出轨迹，按目标分别评分、报告和导出。
 - 添加跨适配器测试与真实浏览器回归。
+
+## 2026-11-30 — Shared online live workspace
+
+- Apply the compact live viewport to both online entries through `site/live-layout.css`, retaining each theme and the independent storage namespaces.
+- Remove Edition from the Taste page title and visible brand subtitle.
+- Preserve all existing HTML control IDs and original inference scripts; keep extra outputs accessible below the live workspace. Browser visual regression is pending.

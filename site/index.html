@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="light">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>FluxScope</title><link rel="icon" href="./favicon.svg"><link rel="stylesheet" href="./style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>FluxScope</title><link rel="icon" href="./favicon.svg"><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./live-layout.css"></head>
 <body>
 <aside class="rail">
  <a class="brand" href="/" aria-label="FluxScope 首页"><svg viewBox="0 0 40 40"><path d="M5 23h7l5-14 7 23 5-13h6"/></svg><span>FluxScope<small>INFERENCE OBSERVATORY</small></span></a>
@@ -23,13 +23,14 @@
 </aside>
 <main>
  <header class="topbar"><div class="breadcrumb">实验工作空间 <span>/</span> <b id="pageTitle">推理观测台</b></div><div class="top-actions"><button id="exitDemo" class="secondary hidden" type="button">退出演示</button><span class="connection" id="connection"><i></i> 引擎已连接</span><button id="themeToggle" class="icon-btn" title="切换明亮 / 深色主题" aria-label="切换主题">◐</button><button id="exportPackage" class="secondary">打包分享 ↗</button></div></header>
- <section class="page" id="studioPage">
+ <section class="page" id="studioPage"><div class="live-grid">
   <section id="demoCard" class="card demo-card hidden" aria-labelledby="demoHeading">
    <div><h2 id="demoHeading">试用示例数据</h2><p>不必上传文件。用模拟数据查看原始曲线，或运行示例模型对照真值。</p></div>
    <div class="demo-actions"><button type="button" id="demoRaw" class="secondary">原始曲线</button><button type="button" id="demoRun" class="primary">实例演示</button></div>
   </section>
   <div class="page-heading"><div><div class="eyebrow">FROM OBSERVATION TO PREDICTION</div><h1>让每一次预测，<em>清晰可见。</em></h1><p>逐点输入，连续观察。保留真实计算，也看见运行的每一刻。</p></div><div class="run-badge" id="runBadge"><span></span><b>准备就绪</b><small>READY TO OBSERVE</small></div></div>
   <section class="flowbar"><div class="flow-step"><span class="step-icon">↦</span><div><small>INPUT STREAM</small><b id="flowData">等待选择输入</b></div></div><div class="flow-pipe"><i></i><i></i><i></i></div><div class="flow-step"><span class="step-icon">⌘</span><div><small>INFERENCE ENGINE</small><b id="flowModel">—</b></div></div><div class="flow-pipe"><i></i><i></i><i></i></div><div class="flow-step"><span class="step-icon">◉</span><div><small>LIVE OUTPUT</small><b id="flowOutput">等待第一条观测</b></div></div></section>
+  <section class="metric-grid"><div class="metric-card"><span>均方根误差 <b>RMSE</b></span><div><strong id="rmseValue">—</strong><small class="metric-unit"></small></div><p id="rmseCaption">仅统计评分区间</p></div><div class="metric-card"><span>平均绝对误差 <b>MAE</b></span><div><strong id="maeValue">—</strong><small class="metric-unit"></small></div><p id="maeCaption">真实值可选，无标签仅预测</p></div><div class="metric-card"><span>平均单点耗时 <b>LATENCY</b></span><div><strong id="meanLatency">—</strong><small>ms</small></div><p>模型调用 · 不含播放等待</p></div><div class="metric-card"><span>进程内存 <b>WORKER RSS</b></span><div><strong id="memoryValue">—</strong><small>MiB</small></div><p id="memoryCaption">Python、模型与载入数据</p></div></section>
   <div class="card target-navigation hidden" id="targetNavigation">
     <label>主图目标<select id="targetFocus"></select></label><span class="muted" id="targetTotal"></span>
   </div>
@@ -42,12 +43,8 @@
   </div></div><div class="chart-footer"><span><i class="dot"></i><b id="pointCounter">0</b> 观测</span><span id="scoreNote">未配置真实值</span><span id="chartZoomNote" role="status"></span><span id="chartTime">Index Number</span></div><div class="target-inspection hidden"><span id="targetInspect" class="hidden"></span><button type="button" id="clearTargetCursor" class="text-btn hidden">解除游标</button></div></section>
    <aside class="card readout-card"><div class="card-head"><div><span class="eyebrow">CRYSTAL READOUT</span><h2 id="readoutTitle">当前预测</h2></div><span class="signal-icon">▂▄▆</span></div><label class="display-control hidden" id="displayControl">显示格式<select id="targetDisplay" title="只改变显示，不改变模型、真值校准或导出数据"></select></label><div class="crystal"><div class="glass-sheen"></div><div class="lcd-caption">MODEL OUTPUT <span id="lcdIndex">—</span></div><div class="lcd-value"><span id="lcdValue">—</span><small id="lcdUnit"></small></div><div class="lcd-bottom"><span id="lcdState">等待输入</span><span id="lcdTime">00:00</span></div><div class="lcd-meter"><i id="lcdBar"></i></div></div><div class="readout-stats"><div><span>真实值</span><b id="truthValue">—</b></div><div><span>当前误差</span><b id="errorValue">—</b></div><div><span>本点推理</span><b id="pointLatency">— <small>ms</small></b></div></div><div class="readout-foot">原始预测不裁剪 · 数值最多显示两位小数</div></aside>
   </div>
-  <div class="target-pages hidden" id="targetPages" role="navigation" aria-label="其他预测目标翻页">
-    <b>其他目标</b><button type="button" id="targetPrev" class="secondary">上一页</button><span id="targetPage" role="status"></span>
-    <button type="button" id="targetNext" class="secondary">下一页</button>
-  </div>
-  <section id="extraTargets" class="target-grid" aria-label="其他预测目标"></section>
-  <section class="metric-grid"><div class="metric-card"><span>均方根误差 <b>RMSE</b></span><div><strong id="rmseValue">—</strong><small class="metric-unit"></small></div><p id="rmseCaption">仅统计评分区间</p></div><div class="metric-card"><span>平均绝对误差 <b>MAE</b></span><div><strong id="maeValue">—</strong><small class="metric-unit"></small></div><p id="maeCaption">真实值可选，无标签仅预测</p></div><div class="metric-card"><span>平均单点耗时 <b>LATENCY</b></span><div><strong id="meanLatency">—</strong><small>ms</small></div><p>模型调用 · 不含播放等待</p></div><div class="metric-card"><span>进程内存 <b>WORKER RSS</b></span><div><strong id="memoryValue">—</strong><small>MiB</small></div><p id="memoryCaption">Python、模型与载入数据</p></div></section>
+
+
   <div class="lower-grid"><section class="card inputs-card"><div class="card-head"><div><span class="eyebrow">INCOMING OBSERVATIONS</span><h2>输入信号</h2></div><span class="muted" id="inputSignalNote">原始输入单位</span></div><div class="signal-browser">
       <p id="signalCount" class="signal-count" role="status"></p>
       <div id="signalControls" class="signal-controls hidden">
@@ -68,7 +65,12 @@
       <div id="signalEmpty" class="signal-empty">导入模型后查看输入信号。</div>
     </div>
     <div id="featureCharts" class="feature-charts"></div>
-</section><section class="card performance-card"><div class="card-head"><div><span class="eyebrow">EXECUTION PROFILE</span><h2>运行概况</h2></div><button class="text-btn" id="detailsToggle">完整统计 ↗</button></div><dl class="perf-list"><div><dt>累计模型推理</dt><dd id="totalCompute">—</dd></div><div><dt>回放实际时长</dt><dd id="wallTime">—</dd></div><div><dt>最快 / 最慢单点</dt><dd id="minMaxTime">—</dd></div><div><dt>P95 单点耗时</dt><dd id="p95Time">—</dd></div><div><dt>采样内存峰值</dt><dd id="peakMemory">—</dd></div></dl><div class="profile-note">首次推理纳入计时；CPU / GPU 单步测量。界面绘制与播放等待单独记录。</div></section></div>
+</section><section class="card performance-card"><div class="card-head"><div><span class="eyebrow">EXECUTION PROFILE</span><h2>运行概况</h2></div><button class="text-btn" id="detailsToggle">完整统计 ↗</button></div><dl class="perf-list"><div><dt>累计模型推理</dt><dd id="totalCompute">—</dd></div><div><dt>回放实际时长</dt><dd id="wallTime">—</dd></div><div><dt>最快 / 最慢单点</dt><dd id="minMaxTime">—</dd></div><div><dt>P95 单点耗时</dt><dd id="p95Time">—</dd></div><div><dt>采样内存峰值</dt><dd id="peakMemory">—</dd></div></dl><div class="profile-note">首次推理纳入计时；CPU / GPU 单步测量。界面绘制与播放等待单独记录。</div></section></div></div>
+  <div class="target-pages hidden" id="targetPages" role="navigation" aria-label="其他预测目标翻页">
+    <b>其他目标</b><button type="button" id="targetPrev" class="secondary">上一页</button><span id="targetPage" role="status"></span>
+    <button type="button" id="targetNext" class="secondary">下一页</button>
+  </div>
+  <section id="extraTargets" class="target-grid" aria-label="其他预测目标"></section>
   <section id="resultActions" class="result-actions hidden"><div><b>本次观测已保存</b><span id="savedRun"></span></div><div><button class="secondary" id="downloadCsv">预测 CSV ↓</button><button class="secondary" id="downloadSummary">统计 JSON ↓</button><button class="primary" id="downloadReport">运行报告 ↗</button></div></section>
   <details class="card event-card"><summary>运行事件与诊断 <span id="eventCount">0</span></summary><div id="eventLog"></div></details>
  </section>
