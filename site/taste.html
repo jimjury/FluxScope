@@ -132,6 +132,105 @@ dialog::backdrop{background:#10171380;backdrop-filter:none}
  .compact-studio .nav{min-height:40px}
 }
 @media(prefers-reduced-motion:reduce){.taste-intro{animation:none}*,*::before,*::after{transition:none!important}}
+
+/* Live observation: the main prediction and the input signals occupy the same
+   desktop viewport. Additional output targets follow the live workspace. */
+.taste-live-grid{display:contents}
+@media(min-width:951px){
+ .compact-studio #studioPage{padding:10px 16px;gap:12px;scroll-padding:10px 0}
+ .compact-studio #studioPage>.taste-live-grid{
+   display:flex;flex-direction:column;gap:8px;
+   height:calc(100dvh - 144px);min-height:510px;
+   flex:0 0 auto;min-width:0;
+ }
+ /* The header already names this page; reclaim the introduction's space. */
+ .taste-live-grid>.taste-intro{display:none}
+ .taste-live-grid>.demo-card{flex:0 0 auto;padding:7px 12px;gap:6px}
+ .taste-live-grid>.demo-card h2{font-size:14px}
+ .taste-live-grid>.demo-card p{font-size:12px;margin:2px 0 0}
+ .taste-live-grid>.demo-card button{padding:6px 10px}
+ .compact-studio .taste-live-grid>.metric-grid{flex:0 0 auto;margin:0}
+ .compact-studio .taste-live-grid .metric-card{padding:7px 12px}
+ .compact-studio .taste-live-grid .metric-card>div{margin-top:2px;line-height:1.1}
+ .compact-studio .taste-live-grid .metric-card strong{font-size:25px}
+ .taste-live-grid>.target-navigation{flex:0 0 auto;margin:0;padding:3px 10px;min-height:35px}
+ .taste-live-grid>.target-navigation select{min-height:28px;padding-block:3px}
+ .compact-studio .taste-live-grid>.observatory{
+   flex:1 1 250px;height:auto;min-height:228px;gap:8px;
+   grid-template-columns:minmax(0,1fr) minmax(190px,23%);
+ }
+ .taste-live-grid .chart-card,.taste-live-grid .readout-card{min-height:0}
+ .compact-studio .taste-live-grid .card-head{padding:8px 12px 5px;flex-shrink:0}
+ .taste-live-grid .chart-wrap{flex:1 1 0;min-height:100px;height:auto}
+ .taste-live-grid .chart-footer{flex-shrink:0;padding:5px 12px}
+ .compact-studio .taste-live-grid .crystal{
+   flex:0 0 auto;min-height:62px;max-height:none;margin:3px 10px 4px;padding:6px 9px;
+ }
+ .taste-live-grid .lcd-value{margin:0;min-height:35px}
+ .taste-live-grid .readout-card #lcdValue{font-size:var(--lcd-fit,30px)}
+ .taste-live-grid .readout-card .display-control{display:flex;flex-wrap:nowrap;align-items:center;padding:0 10px 3px;font-size:11px;gap:5px}
+ .taste-live-grid .readout-card .display-control select{flex:1;width:auto;min-width:0;min-height:25px;padding:2px 20px 2px 5px}
+ .taste-live-grid .readout-card .display-control.hidden{display:none!important}
+ .compact-studio .taste-live-grid .readout-stats{margin:0 10px}
+ .compact-studio .taste-live-grid .readout-stats>div{padding:3px 0}
+ .compact-studio .taste-live-grid .residual-chart{margin:3px 10px;min-height:30px;flex:1 1 0}
+ .compact-studio .taste-live-grid .residual-chart canvas{height:0;flex:1 1 0;min-height:18px}
+ .compact-studio .taste-live-grid>.lower-grid{
+   flex:0 0 clamp(168px,26dvh,240px);min-height:0;gap:8px;
+   grid-template-columns:minmax(0,1fr) minmax(190px,23%);
+ }
+ .taste-live-grid .inputs-card,.taste-live-grid .performance-card{display:flex;flex-direction:column;min-height:0;min-width:0}
+ .taste-live-grid .performance-card{overflow:auto}
+ .taste-live-grid .signal-browser{flex:0 0 auto;padding:0 10px;min-height:0}
+ .taste-live-grid .signal-count{font-size:11px;margin:0 0 3px;line-height:1.25}
+ .taste-live-grid .signal-toolbar{gap:4px}
+ .taste-live-grid .signal-toolbar input,.taste-live-grid .signal-toolbar button,.taste-live-grid .signal-page-nav button{min-height:26px;padding:3px 6px;font-size:11px}
+ .taste-live-grid .signal-controls .hint{margin:2px 0 4px;font-size:10px;line-height:1.2}
+ .taste-live-grid .signal-page-nav{padding-bottom:3px}
+ .compact-studio .taste-live-grid .feature-charts,
+ .compact-studio .taste-live-grid .feature-charts[data-mode=compare]{
+   display:grid;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;
+   grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(92px,1fr);
+   gap:6px;padding:2px 10px 8px;align-content:start;
+ }
+ .compact-studio .taste-live-grid .feature-charts[data-mode=compare]{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+ .compact-studio .taste-live-grid .feature-chart{
+   display:flex;flex-direction:column;min-height:0;min-width:0;padding:3px 5px;
+   border:1px solid var(--line);
+ }
+ .taste-live-grid .feature-chart header{flex:0 0 auto;gap:3px;font-size:11px}
+ .taste-live-grid .feature-chart header>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .taste-live-grid .feature-chart header b{font-size:12px}
+ .taste-live-grid .feature-chart .signal-pin{padding:1px 3px;min-height:24px;font-size:10px}
+ .taste-live-grid .feature-chart .signal-detail{width:25px;height:25px;min-height:25px;flex:none}
+ .compact-studio .taste-live-grid .feature-charts .feature-chart canvas,
+ .compact-studio .taste-live-grid .feature-charts[data-mode=compare] canvas{
+   flex:1 1 0;height:0;min-height:56px;width:100%;margin-top:2px;
+ }
+ .compact-studio .taste-live-grid .perf-list{padding:0 10px 6px}
+ .compact-studio .taste-live-grid .perf-list div{padding:2px 0}
+ .compact-studio .taste-live-grid .perf-list dt,.compact-studio .taste-live-grid .perf-list dd{font-size:11px}
+ /* Many channels get an independent scrolling region, rather than pushing
+    the prediction chart and playback bar off-screen. */
+ .taste-live-grid:has(#signalControls:not(.hidden))>.lower-grid{flex-basis:clamp(220px,32dvh,300px)}
+ .compact-studio #studioPage>.target-pages{margin:4px 0 0}
+ .compact-studio #studioPage>#extraTargets{margin:0}
+}
+@media(min-width:1450px){
+ .compact-studio .taste-live-grid .feature-charts[data-mode=compare]{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(min-width:951px) and (max-height:760px){
+ .compact-studio .taste-live-grid>.observatory{min-height:220px}
+ .compact-studio .taste-live-grid>.lower-grid{flex-basis:170px}
+ .taste-live-grid:has(#signalControls:not(.hidden))>.lower-grid{flex-basis:215px}
+ .compact-studio .taste-live-grid .residual-chart{margin-block:2px}
+ .compact-studio .taste-live-grid .readout-stats>div{padding:2px 0}
+}
+@media(min-width:951px) and (max-height:680px){
+ /* Very short browser windows may scroll; don't render unreadable charts. */
+ .compact-studio #studioPage>.taste-live-grid{min-height:510px}
+}
+
 </style></head>
 <body><a class="taste-skip" href="#tasteMain">跳到工作区</a>
 <aside class="rail">
@@ -155,7 +254,7 @@ dialog::backdrop{background:#10171380;backdrop-filter:none}
 </aside>
 <main id="tasteMain" tabindex="-1">
  <header class="topbar"><div class="breadcrumb">实验工作空间 <span>/</span> <b id="pageTitle">推理观测台</b></div><div class="top-actions"><button id="exitDemo" class="secondary hidden" type="button">退出演示</button><span class="connection" id="connection"><i></i> 引擎已连接</span><button id="themeToggle" class="icon-btn" title="切换明亮 / 深色主题" aria-label="切换主题">◐</button><button id="exportPackage" class="secondary">打包分享 ↗</button></div></header>
- <section class="page" id="studioPage"><div class="taste-intro" data-enter><div><div class="taste-kicker">FLUXSCOPE / INFERENCE WORKSPACE</div><h1>推理观测台</h1><p>从输入信号到预测结果，逐点追踪模型行为。</p></div><span class="taste-local-note"><i></i> 浏览器内计算 · 独立资源库</span></div>
+ <section class="page" id="studioPage"><div class="taste-live-grid"><div class="taste-intro" data-enter><div><div class="taste-kicker">FLUXSCOPE / INFERENCE WORKSPACE</div><h1>推理观测台</h1><p>从输入信号到预测结果，逐点追踪模型行为。</p></div><span class="taste-local-note"><i></i> 浏览器内计算 · 独立资源库</span></div>
   <section id="demoCard" class="card demo-card hidden" aria-labelledby="demoHeading">
    <div><h2 id="demoHeading">试用示例数据</h2><p>使用模拟数据检查输入曲线，或运行示例 GRU 模型。</p></div>
    <div class="demo-actions"><button type="button" id="demoRaw" class="secondary">原始曲线</button><button type="button" id="demoRun" class="primary">运行示例模型</button></div>
@@ -175,11 +274,7 @@ dialog::backdrop{background:#10171380;backdrop-filter:none}
   </div></div><div class="chart-footer"><span><i class="dot"></i><b id="pointCounter">0</b> 观测</span><span id="scoreNote">未配置真实值</span><span id="chartZoomNote" role="status"></span><span id="chartTime">Index Number</span></div><div class="target-inspection hidden"><span id="targetInspect" class="hidden"></span><button type="button" id="clearTargetCursor" class="text-btn hidden">解除游标</button></div></section>
    <aside class="card readout-card"><div class="card-head"><div><span class="eyebrow">CRYSTAL READOUT</span><h2 id="readoutTitle">当前预测</h2></div><span class="signal-icon">▂▄▆</span></div><label class="display-control hidden" id="displayControl">显示格式<select id="targetDisplay" title="只改变显示，不改变模型、真值校准或导出数据"></select></label><div class="crystal"><div class="glass-sheen"></div><div class="lcd-caption">MODEL OUTPUT <span id="lcdIndex">—</span></div><div class="lcd-value"><span id="lcdValue">—</span><small id="lcdUnit"></small></div><div class="lcd-bottom"><span id="lcdState">等待输入</span><span id="lcdTime">00:00</span></div><div class="lcd-meter"><i id="lcdBar"></i></div></div><div class="readout-stats"><div><span>真实值</span><b id="truthValue">—</b></div><div><span>当前误差</span><b id="errorValue">—</b></div><div><span>本点推理</span><b id="pointLatency">— <small>ms</small></b></div></div><div class="readout-foot">原始预测不裁剪 · 数值最多显示两位小数</div></aside>
   </div>
-  <div class="target-pages hidden" id="targetPages" role="navigation" aria-label="其他预测目标翻页">
-    <b>其他目标</b><button type="button" id="targetPrev" class="secondary">上一页</button><span id="targetPage" role="status"></span>
-    <button type="button" id="targetNext" class="secondary">下一页</button>
-  </div>
-  <section id="extraTargets" class="target-grid" aria-label="其他预测目标"></section>
+
 
   <div class="lower-grid"><section class="card inputs-card"><div class="card-head"><div><span class="eyebrow">INCOMING OBSERVATIONS</span><h2>输入信号</h2></div><span class="muted" id="inputSignalNote">原始输入单位</span></div><div class="signal-browser">
       <p id="signalCount" class="signal-count" role="status"></p>
@@ -201,7 +296,12 @@ dialog::backdrop{background:#10171380;backdrop-filter:none}
       <div id="signalEmpty" class="signal-empty">导入模型后查看输入信号。</div>
     </div>
     <div id="featureCharts" class="feature-charts"></div>
-</section><section class="card performance-card"><div class="card-head"><div><span class="eyebrow">EXECUTION PROFILE</span><h2>运行概况</h2></div><button class="text-btn" id="detailsToggle">完整统计 ↗</button></div><dl class="perf-list"><div><dt>累计模型推理</dt><dd id="totalCompute">—</dd></div><div><dt>回放实际时长</dt><dd id="wallTime">—</dd></div><div><dt>最快 / 最慢单点</dt><dd id="minMaxTime">—</dd></div><div><dt>P95 单点耗时</dt><dd id="p95Time">—</dd></div><div><dt>采样内存峰值</dt><dd id="peakMemory">—</dd></div></dl><div class="profile-note">首次推理纳入计时；CPU / GPU 单步测量。界面绘制与播放等待单独记录。</div></section></div>
+</section><section class="card performance-card"><div class="card-head"><div><span class="eyebrow">EXECUTION PROFILE</span><h2>运行概况</h2></div><button class="text-btn" id="detailsToggle">完整统计 ↗</button></div><dl class="perf-list"><div><dt>累计模型推理</dt><dd id="totalCompute">—</dd></div><div><dt>回放实际时长</dt><dd id="wallTime">—</dd></div><div><dt>最快 / 最慢单点</dt><dd id="minMaxTime">—</dd></div><div><dt>P95 单点耗时</dt><dd id="p95Time">—</dd></div><div><dt>采样内存峰值</dt><dd id="peakMemory">—</dd></div></dl><div class="profile-note">首次推理纳入计时；CPU / GPU 单步测量。界面绘制与播放等待单独记录。</div></section></div></div>
+  <div class="target-pages hidden" id="targetPages" role="navigation" aria-label="其他预测目标翻页">
+    <b>其他目标</b><button type="button" id="targetPrev" class="secondary">上一页</button><span id="targetPage" role="status"></span>
+    <button type="button" id="targetNext" class="secondary">下一页</button>
+  </div>
+  <section id="extraTargets" class="target-grid" aria-label="其他预测目标"></section>
   <section id="resultActions" class="result-actions hidden"><div><b>本次观测已保存</b><span id="savedRun"></span></div><div><button class="secondary" id="downloadCsv">预测 CSV ↓</button><button class="secondary" id="downloadSummary">统计 JSON ↓</button><button class="primary" id="downloadReport">运行报告 ↗</button></div></section>
   <details class="card event-card"><summary>运行事件与诊断 <span id="eventCount">0</span></summary><div id="eventLog"></div></details>
  </section>

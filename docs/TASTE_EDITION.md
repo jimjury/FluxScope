@@ -9,3 +9,7 @@ A separate browser UI design experiment inspired by [Taste Skill 2.5.1](https://
 - The existing GitHub Pages workflow publishes the entire site directory. No deployment configuration changes.
 - Taste Skill is adapted to a data-intensive application; landing-page hero, photos, marketing sections and decorative effects are intentionally omitted. Its full automated finish gate has not been run. Browser interaction and responsive visual regression still require verification.
 - Future changes to the shared implementation must be synced to both copied scripts while retaining the namespace changes.
+
+## Live viewport adjustment
+
+The desktop observation area now groups prediction, readout, metrics, input signals and run profile into a viewport-height layout. Extra output-target charts appear below the live area; a long list of input signals scrolls inside its own panel. Very short and narrow screens retain a scrollable layout. The original site and inference logic remain unchanged. Browser visual testing remains pending.
